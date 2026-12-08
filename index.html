@@ -1,0 +1,2640 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>Stickman Night Park</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; touch-action: none; user-select: none; -webkit-user-select: none; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #0a0a12; font-family: system-ui, -apple-system, sans-serif; }
+  #gameCanvas { display: block; width: 100%; height: 100%; position: absolute; top: 0; left: 0; }
+  
+  #ui {
+    position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+    pointer-events: none; z-index: 10;
+  }
+  
+  .hud {
+    position: absolute;
+    top: max(8px, env(safe-area-inset-top, 8px));
+    left: max(8px, env(safe-area-inset-left, 8px));
+    /* место справа под мини-карту / читы */
+    right: max(128px, calc(env(safe-area-inset-right, 8px) + 120px));
+    display: flex; flex-wrap: wrap; justify-content: flex-start; align-items: flex-start;
+    color: #e8e8ff; text-shadow: 0 1px 3px #000;
+    font-size: 13px; gap: 6px;
+    max-height: 42%;
+    overflow: hidden;
+    pointer-events: none;
+  }
+  .hud-block {
+    background: rgba(0,0,0,0.55); padding: 6px 10px; border-radius: 10px;
+    backdrop-filter: blur(4px); min-width: 72px; max-width: 42vw;
+  }
+  .hud-block .label { font-size: 10px; opacity: 0.7; margin-bottom: 2px; }
+  .hud-block .value { font-size: 16px; font-weight: 700; }
+  
+  #staminaBar, #batteryBar {
+    height: 6px; background: rgba(255,255,255,0.15); border-radius: 3px; margin-top: 6px; overflow: hidden;
+  }
+  #staminaFill { height: 100%; background: #4ade80; width: 100%; transition: width 0.1s; }
+  #batteryFill { height: 100%; background: #60a5fa; width: 100%; transition: width 0.1s; }
+  
+  #message {
+    position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+    background: rgba(0,0,0,0.85); color: #fff; padding: 24px 32px; border-radius: 16px;
+    text-align: center; font-size: 20px; max-width: 90%; display: none; pointer-events: auto;
+    z-index: 30;
+  }
+  #message button {
+    margin-top: 16px; padding: 12px 28px; font-size: 16px; border: none; border-radius: 10px;
+    background: #4ade80; color: #000; font-weight: 700;
+  }
+  
+  #joystickZone {
+    position: absolute;
+    bottom: max(16px, env(safe-area-inset-bottom, 16px));
+    left: max(16px, env(safe-area-inset-left, 16px));
+    width: 120px; height: 120px;
+    pointer-events: auto; z-index: 15;
+  }
+  #joystickBase {
+    width: 120px; height: 120px; border-radius: 50%;
+    background: rgba(255,255,255,0.12); border: 2px solid rgba(255,255,255,0.25);
+    position: relative;
+  }
+  #joystickKnob {
+    width: 50px; height: 50px; border-radius: 50%;
+    background: rgba(255,255,255,0.55); position: absolute;
+    top: 50%; left: 50%; transform: translate(-50%, -50%);
+    box-shadow: 0 2px 8px rgba(0,0,0,0.4);
+  }
+  
+  #rightControls {
+    position: absolute;
+    bottom: max(16px, env(safe-area-inset-bottom, 16px));
+    right: max(12px, env(safe-area-inset-right, 12px));
+    display: grid; grid-template-columns: repeat(3, 64px); gap: 10px; justify-items: end; align-items: end;
+    pointer-events: none; z-index: 15;
+  }
+  #rightControls .btn { pointer-events: auto; }
+  .btn {
+    width: 64px; height: 64px; border-radius: 50%;
+    background: rgba(255,255,255,0.15); border: 2px solid rgba(255,255,255,0.3);
+    color: #fff; font-size: 12px; font-weight: 700; display: flex; align-items: center; justify-content: center;
+    text-align: center; line-height: 1.15;
+  }
+  .btn.active { background: rgba(74, 222, 128, 0.45); border-color: #4ade80; }
+  #flashBtn { grid-column: 3; grid-row: 1; }
+  #sprintBtn { grid-column: 3; grid-row: 2; }
+  #hideBtn { grid-column: 2; grid-row: 2; }
+  #superBtn { grid-column: 1; grid-row: 2; font-size: 30px; line-height: 1; border-color: #22d3ee; background: rgba(34,211,238,0.22); color: #a5f3fc; }
+  #superBtn.cd { opacity: 0.45; font-size: 22px; }
+  #superBtn.active { background: rgba(34,211,238,0.6); border-color: #67e8f9; }
+  .btn.flash-on { background: rgba(96, 165, 250, 0.5); border-color: #60a5fa; }
+  
+  #lookZone {
+    /* только правая верхняя зона взгляда — не перекрывает кнопки снизу и джойстик */
+    position: absolute; top: 0; right: 0; width: 50%; height: 62%;
+    pointer-events: auto; z-index: 12;
+  }
+
+  /* Красная виньетка + шум при приближении ловца */
+  #vignette {
+    position: absolute; inset: 0; pointer-events: none; z-index: 8;
+    background: radial-gradient(ellipse at center, transparent 40%, rgba(120,0,0,0.55) 100%);
+    opacity: 0; transition: opacity 0.15s;
+  }
+  #noise {
+    position: absolute; inset: 0; pointer-events: none; z-index: 9;
+    opacity: 0; mix-blend-mode: overlay;
+    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+    background-size: 180px 180px;
+  }
+
+  /* Мини-карта */
+  #minimapWrap {
+    position: absolute;
+    top: max(8px, env(safe-area-inset-top, 8px));
+    right: max(8px, env(safe-area-inset-right, 8px));
+    width: 100px; height: 100px;
+    border-radius: 10px; overflow: hidden; border: 2px solid rgba(255,255,255,0.35);
+    background: #1a2a1a; pointer-events: auto; z-index: 16;
+    box-shadow: 0 2px 10px rgba(0,0,0,0.5);
+  }
+  #minimap {
+    width: 100%; height: 100%; display: block;
+  }
+
+  /* Кнопка и панель читов — под мини-картой / в правом верхнем углу */
+  #cheatBtn {
+    position: absolute;
+    top: max(8px, env(safe-area-inset-top, 8px));
+    right: max(8px, env(safe-area-inset-right, 8px));
+    z-index: 20; pointer-events: auto;
+    padding: 7px 10px; border-radius: 10px;
+    border: 2px solid rgba(255,190,60,0.7);
+    background: rgba(40,28,6,0.65); color: #ffd36a;
+    font-weight: 800; font-size: 11px; letter-spacing: 1px;
+  }
+  #cheatBtn.map-on {
+    top: max(116px, calc(env(safe-area-inset-top, 8px) + 108px));
+  }
+  #cheatPanel { position: fixed; inset: 0; background: rgba(0,0,0,0.78); z-index: 40; display: none; align-items: center; justify-content: center; pointer-events: auto; }
+  #cheatBox { width: min(92vw, 360px); background: #14161c; border: 2px solid #ffd36a; border-radius: 14px; padding: 14px; color: #fff; }
+  #cheatBox .ct { font-weight: 800; font-size: 18px; letter-spacing: 2px; text-align: center; margin-bottom: 10px; color: #ffd36a; }
+  .crow { display: flex; justify-content: space-between; align-items: center; padding: 12px 10px; margin-bottom: 8px; border-radius: 10px; background: #232733; font-size: 14px; }
+  .crow b { font-size: 12px; padding: 4px 10px; border-radius: 8px; background: #3a3f4d; }
+  .crow.on { background: #1f3a2a; }
+  .crow.on b { background: #2fbf6b; color: #04210f; }
+  #cheatClose { width: 100%; margin-top: 4px; padding: 12px; border: 0; border-radius: 10px; background: #ffd36a; color: #1a1300; font-weight: 800; font-size: 14px; }
+  #superBtn { position: relative; }
+  #superBadge { position: absolute; top: -4px; right: -4px; min-width: 18px; height: 18px; line-height: 18px; border-radius: 9px; background: #0e7490; color: #fff; font-size: 11px; font-weight: 800; text-align: center; border: 1px solid #a5f3fc; }
+
+  /* Полная карта (дневной вид) */
+  #fullmapOverlay {
+    position: absolute; inset: 0; background: rgba(0,0,0,0.75);
+    display: none; align-items: center; justify-content: center;
+    z-index: 40; pointer-events: auto;
+  }
+  #fullmapBox {
+    background: #c8d9a8; border-radius: 14px; padding: 12px;
+    box-shadow: 0 8px 30px rgba(0,0,0,0.5); max-width: 92vw; max-height: 85vh;
+  }
+  #fullmap {
+    display: block; border-radius: 8px; background: #b8c998;
+  }
+  #fullmapClose {
+    display: block; width: 100%; margin-top: 10px; padding: 12px;
+    border: none; border-radius: 10px; background: #4ade80; color: #000;
+    font-weight: 700; font-size: 16px;
+  }
+  
+  #startScreen {
+    position: absolute; inset: 0; background: #0a0a12;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    z-index: 50; color: #e8e8ff; text-align: center; padding: 20px;
+  }
+  #startScreen h1 { font-size: 26px; margin-bottom: 10px; }
+  #startScreen p { font-size: 15px; opacity: 0.85; max-width: 320px; line-height: 1.45; margin-bottom: 5px; }
+  #startBtn {
+    margin-top: 22px; padding: 16px 44px; font-size: 18px; font-weight: 700;
+    border: none; border-radius: 12px; background: #4ade80; color: #000;
+    -webkit-tap-highlight-color: transparent;
+  }
+  #startBtn:active { transform: scale(0.96); }
+  
+  #loading {
+    display: none; margin-top: 18px; font-size: 14px; opacity: 0.7;
+  }
+  #errorBox {
+    display: none; margin-top: 16px; color: #f87171; font-size: 14px; max-width: 300px;
+  }
+  
+  /* Портрет */
+  @media (orientation: portrait) {
+    .hud {
+      right: max(116px, calc(env(safe-area-inset-right, 8px) + 108px));
+      font-size: 12px;
+      gap: 5px;
+    }
+    .hud-block { padding: 5px 8px; min-width: 64px; }
+    .hud-block .value { font-size: 15px; }
+    #joystickZone {
+      bottom: max(24px, env(safe-area-inset-bottom, 24px));
+      left: max(14px, env(safe-area-inset-left, 14px));
+      width: 112px; height: 112px;
+    }
+    #joystickBase { width: 112px; height: 112px; }
+    #joystickKnob { width: 48px; height: 48px; }
+    #rightControls {
+      bottom: max(24px, env(safe-area-inset-bottom, 24px));
+      right: max(10px, env(safe-area-inset-right, 10px));
+      grid-template-columns: repeat(3, 54px);
+      gap: 8px;
+    }
+    .btn { width: 54px; height: 54px; font-size: 11px; }
+    #superBtn { font-size: 24px; }
+    #minimapWrap { width: 96px; height: 96px; }
+    #lookZone { width: 52%; height: 58%; }
+  }
+
+  /* Ландшафт — компактнее, HUD не лезет на кнопки */
+  @media (orientation: landscape) {
+    .hud {
+      top: max(6px, env(safe-area-inset-top, 6px));
+      left: max(6px, env(safe-area-inset-left, 6px));
+      right: max(118px, calc(env(safe-area-inset-right, 6px) + 110px));
+      max-height: 48%;
+      gap: 4px;
+      font-size: 12px;
+    }
+    .hud-block { padding: 4px 8px; min-width: 60px; }
+    .hud-block .label { font-size: 9px; }
+    .hud-block .value { font-size: 14px; }
+    #joystickZone {
+      bottom: max(10px, env(safe-area-inset-bottom, 10px));
+      left: max(10px, env(safe-area-inset-left, 10px));
+      width: 100px; height: 100px;
+    }
+    #joystickBase { width: 100px; height: 100px; }
+    #joystickKnob { width: 42px; height: 42px; }
+    #rightControls {
+      bottom: max(10px, env(safe-area-inset-bottom, 10px));
+      right: max(8px, env(safe-area-inset-right, 8px));
+      grid-template-columns: repeat(3, 52px);
+      gap: 6px;
+    }
+    .btn { width: 52px; height: 52px; font-size: 10px; }
+    #superBtn { font-size: 22px; }
+    #minimapWrap { width: 88px; height: 88px; }
+    #cheatBtn { font-size: 10px; padding: 5px 8px; }
+    #cheatBtn.map-on { top: max(100px, calc(env(safe-area-inset-top, 6px) + 94px)); }
+    #lookZone { width: 48%; height: 70%; }
+  }
+</style>
+</head>
+<body>
+
+<div id="startScreen">
+  <h1>Stickman Night Park</h1>
+  <p>Ты — стикман. 5 минут ночного парка.</p>
+  <p>19 ботов-выживальщиков + 10 ловцов.</p>
+  <p>Скорость у всех одинаковая. Фонарик — 3 минуты.</p>
+  <p style="margin-top:12px;font-size:13px;opacity:0.6">Джойстик слева — ходить<br>Правая зона — смотреть<br>Кнопки — спринт и фонарик</p>
+  <button id="startBtn">НАЧАТЬ</button>
+  <div id="loading">Загружаю движок...</div>
+  <div id="errorBox"></div>
+</div>
+
+<canvas id="gameCanvas"></canvas>
+
+<div id="ui" style="display:none">
+  <div id="vignette"></div>
+  <div id="noise"></div>
+
+  <button id="cheatBtn">ЧИТЫ</button>
+  <div id="cheatPanel">
+    <div id="cheatBox">
+      <div class="ct">ЧИТЫ</div>
+      <div class="crow" data-cheat="map"><span>Карта и мини-карта</span><b>ВЫКЛ</b></div>
+      <div class="crow" data-cheat="god"><span>Бессмертие</span><b>ВЫКЛ</b></div>
+      <div class="crow" data-cheat="superInf"><span>Бесконечная суперспособность</span><b>ВЫКЛ</b></div>
+      <div class="crow" data-cheat="hideInf"><span>Бесконечные прятки</span><b>ВЫКЛ</b></div>
+      <div class="crow" data-cheat="night"><span>Ночное зрение</span><b>ВЫКЛ</b></div>
+      <button id="cheatClose">ЗАКРЫТЬ</button>
+    </div>
+  </div>
+
+  <div id="minimapWrap" style="display:none">
+    <canvas id="minimap" width="110" height="110"></canvas>
+  </div>
+
+  <div id="fullmapOverlay">
+    <div id="fullmapBox">
+      <canvas id="fullmap" width="360" height="360"></canvas>
+      <button id="fullmapClose">ЗАКРЫТЬ</button>
+    </div>
+  </div>
+
+  <div class="hud">
+    <div class="hud-block">
+      <div class="label">ВРЕМЯ</div>
+      <div class="value" id="timerVal">5:00</div>
+      <div class="label" style="margin-top:6px">ОСТАЛОСЬ</div>
+      <div id="counters" style="font-size:12px;font-weight:700;line-height:1.4"></div>
+      <div class="label" id="purpleLabel" style="margin-top:4px;color:#c4a1ff"></div>
+    </div>
+    <div class="hud-block">
+      <div class="label">СТАТУС</div>
+      <div class="value" id="statusVal">ЖИВ</div>
+      <div class="label" id="headstartLabel" style="margin-top:4px;color:#fbbf24;display:none">ФОРА: <span id="headstartVal">20</span>с</div>
+      <div class="label" id="hideLabel" style="margin-top:4px;color:#a3e635;display:none">ПРЯЧУСЬ: <span id="hideVal">20</span>с</div>
+    </div>
+    <div class="hud-block" style="min-width:110px">
+      <div class="label">СТАМИНА</div>
+      <div id="staminaBar"><div id="staminaFill"></div></div>
+      <div class="label" style="margin-top:6px">ФОНАРИК</div>
+      <div id="batteryBar"><div id="batteryFill"></div></div>
+    </div>
+  </div>
+  
+  <div id="message">
+    <div id="msgText"></div>
+    <button id="restartBtn">ЕЩЁ РАЗ</button>
+  </div>
+  
+  <div id="joystickZone">
+    <div id="joystickBase">
+      <div id="joystickKnob"></div>
+    </div>
+  </div>
+  
+  <div id="rightControls">
+    <div class="btn" id="hideBtn" style="display:none;background:rgba(163,230,53,0.3);border-color:#a3e635;color:#d9f99d">ЗПМ</div>
+    <div class="btn" id="superBtn"><span id="superMain">↑</span><span id="superBadge">3</span></div>
+    <div class="btn" id="flashBtn">ФОНАРЬ</div>
+    <div class="btn" id="sprintBtn">СПРИНТ</div>
+  </div>
+  
+  <div id="lookZone"></div>
+</div>
+
+<!-- Классический Three.js (лучше работает на телефонах) -->
+<script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
+
+<script>
+(function() {
+  // ================== CONFIG ==================
+  const ROUND_TIME = 300;
+  const HEADSTART = 20;          // фора выживальщикам
+  const PLAYER_SPEED = 4.2;
+  const CATCHER_SPEED_MULT = 1.0;
+  const SPRINT_MULT = 1.75;
+  const PLAYER_SPRINT_TIME = 5;
+  const PLAYER_SPRINT_CD = 7;      // у ботов
+  const MY_SPRINT_CD = 4;          // у игрока
+  const CATCHER_SPRINT_TIME = 6;
+  const CATCHER_SPRINT_CD = 6;
+  const CATCHER_VISION = 42;
+  const PURPLE_ACTIVATE = 190;      // через сколько секунд оживают фиолетовые
+  const PURPLE_SPEED_MULT = 1.35;  // базовая скорость (со спринтом их никто не догонит)
+  const PURPLE_CATCH_DIST = 1.8;
+  const SUPER_TP = 5;       // телепорт вперёд, м
+  const SUPER_MULT = 3;     // ускорение
+  const SUPER_BOOST = 5;    // длительность ускорения, с
+  const SUPER_CD = 25;
+  const SUPER_MAX = 3;      // сколько раз можно использовать за матч      // кулдаун, с     // на каком расстоянии ловец замечает цель
+  const FLASH_MAX = 180;
+  const CATCH_DIST = 1.6;
+  const MAP_SIZE = 100;           // больше периметр
+  const ARENA_START = MAP_SIZE * 0.98;
+  const ARENA_MIN = 32;          // до какого half сужается забор
+  const PLAYER_RADIUS = 0.45;    // хитбокс игрока
+  const BUSH_CAP = 3;  // макс. человек в кусте
+  const BIN_CAP = 1;   // макс. человек у мусорки
+  const HIDE_MAX = 20;           // макс время в кусте
+  const HIDE_CD = 10;            // кулдаун пряток
+
+  // ===== РЕКА =====
+  const BRIDGES = [-48, 0, 48];   // z-координаты мостов
+  function riverX(z) { return 46 + 8 * Math.sin(z / 16 + 0.5); }
+  function inWater(x, z, m) {
+    m = m || 0;
+    if (Math.abs(x - riverX(z)) >= 3.5 + m) return false;
+    return m > 0 || !BRIDGES.some(function(b) { return Math.abs(z - b) < 1.8; });
+  }
+  let treeData = [];
+
+  // ================== STATE ==================
+  let scene, camera, renderer, clock;
+  let player = { x: 0, z: 0, yaw: 0, pitch: 0, stamina: 1, sprintCd: 0, sprinting: false, alive: true };
+  let flashlightOn = false;
+  let battery = FLASH_MAX;
+  let timeLeft = ROUND_TIME;
+  let headstartLeft = HEADSTART;
+  let gameActive = false;
+  let entities = [];
+  let obstacles = []; // {x, z, r} простые круговые хитбоксы
+  let hideSpots = []; // {x, z, r} большие кусты
+  let hideTime = HIDE_MAX;
+  let hideCd = 0;
+  let isHidden = false;
+  let nearBush = false;
+  let nearSpot = null;
+  let hiddenSpot = null;
+  let hidePressed = false;
+  let arenaHalf = ARENA_START;
+  let fenceGroup = null;
+  let lastFenceRebuild = -1;
+  let flashLight;
+  let keys = {};
+  let joy = { x: 0, y: 0, active: false };
+  let look = { lastX: 0, lastY: 0, active: false };
+  let sprintPressed = false;
+  let superCd = 0, superBoost = 0;
+  let superUses = 0;
+  let cheatOpen = false;
+  let ambientRef = null;
+  const cheats = { map: false, god: false, superInf: false, hideInf: false, night: false };
+  let threeReady = false;
+
+  // ================== CHECK THREE ==================
+  function checkThree() {
+    if (typeof THREE !== 'undefined') {
+      threeReady = true;
+      document.getElementById('loading').style.display = 'none';
+      document.getElementById('errorBox').style.display = 'none';
+      return true;
+    }
+    return false;
+  }
+
+  // Если скрипт уже загрузился
+  if (checkThree()) {
+    // ok
+  } else {
+    document.getElementById('loading').style.display = 'block';
+    // ждём чуть-чуть
+    let tries = 0;
+    const wait = setInterval(function() {
+      tries++;
+      if (checkThree() || tries > 40) {
+        clearInterval(wait);
+        if (!threeReady) {
+          document.getElementById('loading').style.display = 'none';
+          document.getElementById('errorBox').style.display = 'block';
+          document.getElementById('errorBox').textContent = 'Не удалось загрузить Three.js. Проверь интернет и обнови страницу.';
+        }
+      }
+    }, 250);
+  }
+
+  // ================== INIT ==================
+  function init() {
+    if (!threeReady) {
+      alert('Three.js ещё не загрузился. Подожди пару секунд и нажми ещё раз.');
+      return;
+    }
+
+    const canvas = document.getElementById('gameCanvas');
+    renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: false, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setClearColor(0x050510);
+
+    scene = new THREE.Scene();
+    scene.fog = new THREE.FogExp2(0x030308, 0.1);
+
+    camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.1, 120);
+    camera.position.set(0, 1.6, 0);
+
+    // Очень слабый общий свет (почти темнота)
+    const ambient = new THREE.AmbientLight(0x0a0a14, 0.07);
+    scene.add(ambient);
+    ambientRef = ambient;
+
+    // Слабая луна
+    const moon = new THREE.DirectionalLight(0x667799, 0.08);
+    moon.position.set(30, 50, -20);
+    scene.add(moon);
+
+    // Маленький свет вокруг игрока (всегда горит, очень слабый)
+    const personalLight = new THREE.PointLight(0xffe8c0, 0.45, 3.5, 2);
+    personalLight.position.set(0, 0.3, 0.2);
+    camera.add(personalLight);
+
+    // Фонарик — сильный яркий луч, большая дальность
+    flashLight = new THREE.SpotLight(0xfff6e0, 0, 100, Math.PI / 6.5, 0.3, 0.7);
+    flashLight.position.set(0, 0, 0);
+    flashLight.target.position.set(0, 0, -1);
+    camera.add(flashLight);
+    camera.add(flashLight.target);
+    scene.add(camera);
+
+    obstacles = [];
+
+    // Ground
+    const groundGeo = new THREE.PlaneGeometry(MAP_SIZE * 2.2, MAP_SIZE * 2.2);
+    const groundMat = new THREE.MeshLambertMaterial({ color: 0x152015, flatShading: true });
+    const ground = new THREE.Mesh(groundGeo, groundMat);
+    ground.rotation.x = -Math.PI / 2;
+    scene.add(ground);
+
+    // Центральная площадь
+    const plaza = new THREE.Mesh(
+      new THREE.CircleGeometry(10, 20),
+      new THREE.MeshLambertMaterial({ color: 0x2a2a24, flatShading: true })
+    );
+    plaza.rotation.x = -Math.PI / 2;
+    plaza.position.y = 0.015;
+    scene.add(plaza);
+
+    // Главные аллеи + дополнительные тропинки
+    const pathMat = new THREE.MeshLambertMaterial({ color: 0x2c2c26, flatShading: true });
+    function addPath(w, h, x, z, rot) {
+      const p = new THREE.Mesh(new THREE.PlaneGeometry(w, h), pathMat);
+      p.rotation.x = -Math.PI / 2;
+      p.position.set(x, 0.02, z);
+      if (rot) p.rotation.z = rot;
+      scene.add(p);
+    }
+    addPath(5.5, MAP_SIZE * 1.85, 0, 0, 0);           // главная N-S
+    addPath(MAP_SIZE * 1.85, 5.5, 0, 0, 0);           // главная E-W
+    addPath(3.2, 38, -18, 12, 0.35);                  // тропинка
+    addPath(3.2, 32, 20, -10, -0.4);
+    addPath(28, 3.0, -8, 22, 0.15);
+    addPath(24, 3.0, 12, -24, -0.2);
+    addPath(3.0, 22, 28, 8, 0.6);
+    addPath(3.0, 20, -26, -14, -0.5);
+
+    // Технические здания
+    createBuilding(-28, -26, 7, 5, 3.2);   // хозблок
+    createBuilding(30, -22, 6, 6, 2.8);    // насосная
+    createBuilding(-32, 24, 8, 4.5, 3.5);  // склад
+    createBuilding(26, 28, 5.5, 5.5, 2.6); // будка охраны
+    createBuilding(0, 34, 9, 4, 2.4);      // туалетный блок
+
+    createBuilding(-62, -46, 8, 5, 3.0);
+    createBuilding(60, 50, 6, 6, 2.8);
+    createBuilding(-64, 52, 7, 5, 3.2);
+    createBuilding(14, -66, 6, 4.5, 2.6);
+
+    // Кусты / густые зоны
+    const denseZones = [
+      {x: -20, z: -18, r: 12}, {x: 22, z: -16, r: 11},
+      {x: -18, z: 20, r: 13}, {x: 19, z: 22, r: 12},
+      {x: -26, z: 6, r: 9}, {x: 27, z: -4, r: 10},
+      {x: 8, z: -32, r: 8}, {x: -10, z: 32, r: 7},
+      {x: -55, z: -55, r: 14}, {x: 58, z: -60, r: 13}, {x: -60, z: 45, r: 14}, {x: 62, z: 62, r: 12},
+      {x: -70, z: 0, r: 12}, {x: 0, z: -68, r: 13}, {x: 8, z: 66, r: 12}, {x: 72, z: -20, r: 10},
+      {x: -42, z: -8, r: 10}, {x: -40, z: 62, r: 9}
+    ];
+    denseZones.forEach(zone => {
+      for (let i = 0; i < 26; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const d = Math.random() * zone.r;
+        createTree(zone.x + Math.cos(a) * d, zone.z + Math.sin(a) * d);
+      }
+    });
+
+    // Одиночные деревья
+    for (let i = 0; i < 170; i++) {
+      const tx = (Math.random() - 0.5) * MAP_SIZE * 1.7;
+      const tz = (Math.random() - 0.5) * MAP_SIZE * 1.7;
+      if (Math.hypot(tx, tz) < 14) continue;
+      createTree(tx, tz);
+    }
+
+    // Фонари вдоль главных аллей
+    for (let i = -6; i <= 6; i++) {
+      if (Math.abs(i) < 1) continue;
+      createLamp(i * 14, 4);
+      createLamp(i * 14, -4);
+      createLamp(4, i * 14);
+      createLamp(-4, i * 14);
+    }
+
+    // Скамейки вокруг площади
+    for (let i = 0; i < 10; i++) {
+      const angle = (i / 10) * Math.PI * 2;
+      createBench(Math.cos(angle) * 12.5, Math.sin(angle) * 12.5);
+    }
+
+    // Большие кусты (можно прятаться)
+    hideSpots = [];
+    const bushPositions = [
+      [-14, -20], [16, -18], [-18, 14], [18, 16],
+      [-8, 26], [10, -28], [-30, -8], [32, 6],
+      [4, 20], [-22, -28], [24, 22], [-6, -12]
+    ];
+    bushPositions.forEach(p => createBush(p[0], p[1]));
+
+    // Мусорки
+    const binPositions = [
+      [8, 8], [-9, 7], [7, -9], [-8, -8],
+      [20, 4], [-18, -5], [5, 22], [-4, -24],
+      [28, -12], [-26, 12]
+    ];
+    binPositions.forEach(p => createTrashBin(p[0], p[1]));
+
+    // Дополнительные кусты и мусорки по всей большой карте
+    for (let i = 0; i < 28; i++) { const sp = freeSpot(9); if (sp) createBush(sp[0], sp[1]); }
+    for (let i = 0; i < 14; i++) { const sp = freeSpot(5); if (sp) createTrashBin(sp[0], sp[1]); }
+
+    // Забор по периметру (больше)
+    createFence();
+
+    spawnEntities();
+    buildTrees();
+    buildFlora();
+    buildRiver();
+    buildDetails();
+    clock = new THREE.Clock();
+    window.addEventListener('resize', onResize);
+    setupControls();
+    animate();
+  }
+
+  function createTree(x, z) {
+    if (inWater(x, z, 1.5)) return;
+    obstacles.push({ x: x, z: z, r: 0.55 });
+    treeData.push({ x: x, z: z, h: 2.2 + Math.random() * 1.8, w: 1.1 + Math.random() * 0.6, two: Math.random() > 0.45 });
+  }
+
+  // старая версия (отдельные меши), не используется
+  function createTreeMeshes(x, z) {
+    const group = new THREE.Group();
+    const trunk = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.18, 0.28, 1.4, 5),
+      new THREE.MeshLambertMaterial({ color: 0x3d2b1f, flatShading: true })
+    );
+    trunk.position.y = 0.7;
+    group.add(trunk);
+
+    const h = 2.2 + Math.random() * 1.8;
+    const leaves = new THREE.Mesh(
+      new THREE.ConeGeometry(1.1 + Math.random() * 0.6, h, 6),
+      new THREE.MeshLambertMaterial({ color: 0x1e3a22, flatShading: true })
+    );
+    leaves.position.y = 1.4 + h * 0.4;
+    group.add(leaves);
+
+    if (Math.random() > 0.45) {
+      const leaves2 = new THREE.Mesh(
+        new THREE.ConeGeometry(0.8 + Math.random() * 0.4, h * 0.7, 5),
+        new THREE.MeshLambertMaterial({ color: 0x254a2a, flatShading: true })
+      );
+      leaves2.position.y = 1.8 + h * 0.55;
+      group.add(leaves2);
+    }
+
+    group.position.set(x, 0, z);
+    scene.add(group);
+  }
+
+  function createLamp(x, z) {
+    const group = new THREE.Group();
+    const pole = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.08, 0.1, 3.2, 5),
+      new THREE.MeshLambertMaterial({ color: 0x333340, flatShading: true })
+    );
+    pole.position.y = 1.6;
+    group.add(pole);
+
+    const head = new THREE.Mesh(
+      new THREE.BoxGeometry(0.4, 0.15, 0.4),
+      new THREE.MeshLambertMaterial({ color: 0x555566, flatShading: true })
+    );
+    head.position.y = 3.25;
+    group.add(head);
+
+    const light = new THREE.PointLight(0xffe8b0, 0.7, 11, 1.6);
+    light.position.y = 3.1;
+    group.add(light);
+
+    group.position.set(x, 0, z);
+    scene.add(group);
+  }
+
+  function createBench(x, z) {
+    obstacles.push({ x: x, z: z, r: 0.9 });
+    const group = new THREE.Group();
+    const seat = new THREE.Mesh(
+      new THREE.BoxGeometry(1.6, 0.12, 0.5),
+      new THREE.MeshLambertMaterial({ color: 0x4a3a2a, flatShading: true })
+    );
+    seat.position.y = 0.45;
+    group.add(seat);
+    const back = new THREE.Mesh(
+      new THREE.BoxGeometry(1.6, 0.5, 0.1),
+      new THREE.MeshLambertMaterial({ color: 0x4a3a2a, flatShading: true })
+    );
+    back.position.set(0, 0.7, -0.2);
+    group.add(back);
+    group.position.set(x, 0, z);
+    group.rotation.y = Math.atan2(x, z) + Math.PI;
+    scene.add(group);
+  }
+
+  function createBush(x, z) {
+    // большой куст — можно прятаться, без жёсткого хитбокса (можно войти)
+    hideSpots.push({ x: x, z: z, r: 2.4, type: 'bush', cap: BUSH_CAP, enter: 1.4, arrive: 1.6 });
+    const group = new THREE.Group();
+    const mat1 = new THREE.MeshLambertMaterial({ color: 0x2c6a2c, emissive: 0x0d3a0d, flatShading: true });
+    const mat2 = new THREE.MeshLambertMaterial({ color: 0x378237, emissive: 0x124a12, flatShading: true });
+    const mat3 = new THREE.MeshLambertMaterial({ color: 0x246024, emissive: 0x0b330b, flatShading: true });
+
+    // несколько сфер/конусов для объёма
+    for (let i = 0; i < 5; i++) {
+      const s = 1.1 + Math.random() * 0.9;
+      const ball = new THREE.Mesh(new THREE.SphereGeometry(s, 6, 5), i % 2 ? mat1 : mat2);
+      ball.position.set(
+        (Math.random() - 0.5) * 1.6,
+        s * 0.55,
+        (Math.random() - 0.5) * 1.6
+      );
+      group.add(ball);
+    }
+    const top = new THREE.Mesh(new THREE.SphereGeometry(1.3, 6, 5), mat3);
+    top.position.y = 1.6;
+    group.add(top);
+
+    group.position.set(x, 0, z);
+    scene.add(group);
+  }
+
+  function createTrashBin(x, z) {
+    obstacles.push({ x: x, z: z, r: 0.5 });
+    hideSpots.push({ x: x, z: z, r: 1.0, type: 'bin', cap: BIN_CAP, enter: 1.5, arrive: 1.5 });
+    const group = new THREE.Group();
+    const body = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.35, 0.4, 0.9, 8),
+      new THREE.MeshLambertMaterial({ color: 0x2a2a2e, flatShading: true })
+    );
+    body.position.y = 0.45;
+    group.add(body);
+    const lid = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.42, 0.42, 0.08, 8),
+      new THREE.MeshLambertMaterial({ color: 0x3a3a40, flatShading: true })
+    );
+    lid.position.y = 0.95;
+    group.add(lid);
+    // ручка
+    const handle = new THREE.Mesh(
+      new THREE.BoxGeometry(0.15, 0.12, 0.5),
+      new THREE.MeshLambertMaterial({ color: 0x55555a, flatShading: true })
+    );
+    handle.position.y = 1.05;
+    group.add(handle);
+
+    group.position.set(x, 0, z);
+    scene.add(group);
+  }
+
+  const SIGN_TEXT = ['ХОЗБЛОК. ЗДЕСЬ ВСЁ СЛОМАНО', 'НАСОСНАЯ. НЕ ПИТЬ!', 'СКЛАД ПЕЧЕНЕК. СЕКРЕТНО', 'ОХРАНА СПИТ. НЕ БУДИТЬ', 'ТУАЛЕТ. ЗАНЯТО С 1998', 'ВХОД ТОЛЬКО ДЛЯ ЕНОТОВ', 'ОСТОРОЖНО: ВНУТРИ ВАСЯ', 'ДИРЕКТОР ПАРКА В ОТПУСКЕ', 'ПЕРЕРЫВ. ВЕРНУСЬ НИКОГДА'];
+  const MAT_TEXT = ['ДОБРО НЕ ПОЖАЛОВАТЬ', 'ВЫТРИ НОГИ, ЧЕЛОВЕК', 'ТЫ УВЕРЕН?', 'ЗДЕСЬ БЫЛ ЛОВЕЦ', 'ПОСТУЧИ. НИКТО НЕ ОТКРОЕТ'];
+  const SIGN_PAL = [
+    { bg: '#10200f', fg: '#b6ff6a', bd: '#4a8a2a', light: 0x88ff99 },
+    { bg: '#2a1410', fg: '#ffb08a', bd: '#a0452a', light: 0xff9966 },
+    { bg: '#0f1a2a', fg: '#8fd8ff', bd: '#2a6a9a', light: 0x88ccff },
+    { bg: '#2a2410', fg: '#ffe066', bd: '#9a7a1a', light: 0xffdd77 }
+  ];
+  let buildingCount = 0;
+
+  function textTex(txt, w, h, fg, bg, bd) {
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    const g = c.getContext('2d');
+    g.fillStyle = bg; g.fillRect(0, 0, w, h);
+    g.strokeStyle = bd; g.lineWidth = 6; g.strokeRect(3, 3, w - 6, h - 6);
+    let fs = Math.floor(h * 0.42);
+    g.font = 'bold ' + fs + 'px system-ui, sans-serif';
+    while (g.measureText(txt).width > w - 24 && fs > 10) { fs -= 2; g.font = 'bold ' + fs + 'px system-ui, sans-serif'; }
+    g.fillStyle = fg; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText(txt, w / 2, h / 2 + 2);
+    return new THREE.CanvasTexture(c);
+  }
+
+  // Вход в служебное здание «по приколу»: вывеска, коврик, мигалка, бочки и ящик
+  function decorateEntrance(group, w, d, h, k) {
+    const pal = SIGN_PAL[k % SIGN_PAL.length];
+    const sign = new THREE.Mesh(
+      new THREE.PlaneGeometry(2.5, 0.6),
+      new THREE.MeshBasicMaterial({ map: textTex(SIGN_TEXT[k % SIGN_TEXT.length], 512, 124, pal.fg, pal.bg, pal.bd) })
+    );
+    sign.position.set(0, Math.min(2.2, h - 0.35), d / 2 + 0.12);
+    group.add(sign);
+
+    const mat = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.7, 0.9),
+      new THREE.MeshBasicMaterial({ map: textTex(MAT_TEXT[k % MAT_TEXT.length], 256, 136, '#e6d9b8', '#3a2c1c', '#6a5030') })
+    );
+    mat.rotation.x = -Math.PI / 2;
+    mat.position.set(0, 0.05, d / 2 + 0.75);
+    group.add(mat);
+
+    const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.13, 6, 5), new THREE.MeshBasicMaterial({ color: 0xff3b3b }));
+    beacon.position.set(w / 2 - 0.35, h + 0.32, d / 2 - 0.2);
+    group.add(beacon);
+
+    const barrelMat = new THREE.MeshLambertMaterial({ color: 0x8a3a1a, flatShading: true });
+    const b1 = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.9, 8), barrelMat);
+    b1.position.set(-(w / 2 + 0.55), 0.45, d / 2 - 0.4);
+    group.add(b1);
+    const b2 = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.9, 8), barrelMat);
+    b2.position.set(-(w / 2 + 0.55), 0.45, d / 2 + 0.25);
+    group.add(b2);
+    const crate = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.7, 0.75), new THREE.MeshLambertMaterial({ color: 0x6a5030, flatShading: true }));
+    crate.position.set(w / 2 + 0.6, 0.35, d / 2 - 0.3);
+    crate.rotation.y = 0.3;
+    group.add(crate);
+  }
+
+  function createBuilding(x, z, w, d, h) {
+    // хитбокс чуть больше здания
+    obstacles.push({ x: x, z: z, r: Math.max(w, d) * 0.55 + 0.3 });
+
+    const group = new THREE.Group();
+    const wallMat = new THREE.MeshLambertMaterial({ color: 0x3a3a42, flatShading: true });
+    const roofMat = new THREE.MeshLambertMaterial({ color: 0x2a2a30, flatShading: true });
+
+    const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), wallMat);
+    body.position.y = h / 2;
+    group.add(body);
+
+    // простая крыша
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(w + 0.4, 0.25, d + 0.4), roofMat);
+    roof.position.y = h + 0.1;
+    group.add(roof);
+
+    // дверь
+    const door = new THREE.Mesh(
+      new THREE.BoxGeometry(1.1, 1.8, 0.15),
+      new THREE.MeshLambertMaterial({ color: 0x1a1a20, flatShading: true })
+    );
+    door.position.set(0, 0.9, d / 2 + 0.02);
+    group.add(door);
+
+    // слабый свет у входа
+    const sk = buildingCount++;
+    decorateEntrance(group, w, d, h, sk);
+    const doorLight = new THREE.PointLight(SIGN_PAL[sk % SIGN_PAL.length].light, 0.8, 7, 2);
+    doorLight.position.set(0, 2.2, d / 2 + 0.5);
+    group.add(doorLight);
+
+    group.position.set(x, 0, z);
+    scene.add(group);
+  }
+
+  function createFence(half) {
+    half = half == null ? arenaHalf : half;
+    // убрать старый забор
+    if (fenceGroup) {
+      scene.remove(fenceGroup);
+      fenceGroup.traverse(function(ch) {
+        if (ch.geometry) ch.geometry.dispose();
+        if (ch.material) ch.material.dispose();
+      });
+      fenceGroup = null;
+    }
+    // убрать старые хитбоксы забора
+    obstacles = obstacles.filter(function(o) { return !o.isFence; });
+
+    fenceGroup = new THREE.Group();
+    const fenceMat = new THREE.MeshLambertMaterial({ color: 0x3a2a1a, flatShading: true });
+    const postMat = new THREE.MeshLambertMaterial({ color: 0x2a1f14, flatShading: true });
+    const step = 3.5;
+
+    function addSegment(x1, z1, x2, z2) {
+      const dx = x2 - x1, dz = z2 - z1;
+      const len = Math.hypot(dx, dz);
+      const posts = Math.max(2, Math.ceil(len / step));
+      for (let i = 0; i <= posts; i++) {
+        const t = i / posts;
+        const px = x1 + dx * t;
+        const pz = z1 + dz * t;
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 1.7, 5), postMat);
+        post.position.set(px, 0.85, pz);
+        fenceGroup.add(post);
+      }
+      for (let h of [0.45, 0.95, 1.4]) {
+        const rail = new THREE.Mesh(new THREE.BoxGeometry(len, 0.08, 0.08), fenceMat);
+        rail.position.set((x1 + x2) / 2, h, (z1 + z2) / 2);
+        rail.rotation.y = Math.atan2(dz, dx);
+        fenceGroup.add(rail);
+      }
+    }
+
+    addSegment(-half, -half,  half, -half);
+    addSegment( half, -half,  half,  half);
+    addSegment( half,  half, -half,  half);
+    addSegment(-half,  half, -half, -half);
+    scene.add(fenceGroup);
+
+    // сплошные хитбоксы стен забора
+    const stepH = 1.6;
+    for (let x = -half; x <= half; x += stepH) {
+      obstacles.push({ x: x, z: -half, r: 0.95, isFence: true });
+      obstacles.push({ x: x, z:  half, r: 0.95, isFence: true });
+    }
+    for (let z = -half; z <= half; z += stepH) {
+      obstacles.push({ x: -half, z: z, r: 0.95, isFence: true });
+      obstacles.push({ x:  half, z: z, r: 0.95, isFence: true });
+    }
+    lastFenceRebuild = half;
+  }
+
+  function updateArenaShrink() {
+    // медленно сужается после форы до конца раунда
+    const elapsed = ROUND_TIME - timeLeft;
+    let target = ARENA_START;
+    if (elapsed > HEADSTART) {
+      const t = Math.min(1, (elapsed - HEADSTART) / Math.max(1, ROUND_TIME - HEADSTART));
+      // быстро в начале, медленно к концу
+      const ease = 1 - Math.pow(1 - t, 2.4);
+      target = ARENA_START + (ARENA_MIN - ARENA_START) * ease;
+    }
+    arenaHalf = target;
+    // пересобираем забор только когда сдвиг заметный (экономия FPS)
+    if (Math.abs(arenaHalf - lastFenceRebuild) >= 1.2) {
+      createFence(arenaHalf);
+    }
+    // мягко выталкиваем всех, кто оказался снаружи
+    const soft = arenaHalf - 0.6;
+    function pushIn(obj) {
+      if (obj.x > soft) obj.x = soft;
+      if (obj.x < -soft) obj.x = -soft;
+      if (obj.z > soft) obj.z = soft;
+      if (obj.z < -soft) obj.z = -soft;
+    }
+    if (player && player.alive) pushIn(player);
+    for (let i = 0; i < entities.length; i++) {
+      if (entities[i].alive) pushIn(entities[i]);
+    }
+  }
+
+  // Рулевое управление ботов: обход препятствий, краёв карты, реки и друг друга
+  function steerAvoid(e, fx, fz) {
+    const d0 = Math.hypot(fx, fz) || 1;
+    fx /= d0; fz /= d0;
+    const dirX = fx, dirZ = fz;
+    const lim = arenaHalf - 8;
+    if (e.x > lim) fx -= (e.x - lim) / 8 * 1.5;
+    if (e.x < -lim) fx += (-lim - e.x) / 8 * 1.5;
+    if (e.z > lim) fz -= (e.z - lim) / 8 * 1.5;
+    if (e.z < -lim) fz += (-lim - e.z) / 8 * 1.5;
+    for (let i = 0; i < obstacles.length; i++) {
+      const o = obstacles[i];
+      const ox = o.x - e.x, oz = o.z - e.z;
+      if (Math.abs(ox) > 6 || Math.abs(oz) > 6) continue;
+      const od = Math.hypot(ox, oz) || 1;
+      const rr = o.r + 2.2;
+      if (od > rr) continue;
+      if ((ox * dirX + oz * dirZ) / od < 0.2) continue; // не по курсу
+      const w = (rr - od) / rr * 1.6;
+      const sgn = (dirX * oz - dirZ * ox) > 0 ? 1 : -1;
+      fx += dirZ * sgn * w - (ox / od) * w * 0.4;
+      fz += -dirX * sgn * w - (oz / od) * w * 0.4;
+    }
+    const dr = e.x - riverX(e.z);
+    if (Math.abs(dr) < 6 && !BRIDGES.some(function(b) { return Math.abs(e.z - b) < 5; })) {
+      fx += (dr >= 0 ? 1 : -1) * (6 - Math.abs(dr)) / 6 * 1.4;
+    }
+    for (let j = 0; j < entities.length; j++) {
+      const a = entities[j];
+      if (a === e || a.isCatcher || !a.alive) continue;
+      const dx = e.x - a.x, dz = e.z - a.z;
+      const dd = Math.hypot(dx, dz);
+      if (dd > 0 && dd < 2.2) { fx += dx / dd * 0.5; fz += dz / dd * 0.5; }
+    }
+    return [fx, fz];
+  }
+
+  let fireflies = null, fireflyBase = null, fireT = 0;
+
+  function updateFireflies(dt) {
+    if (!fireflies) return;
+    fireT += dt;
+    const a = fireflies.geometry.attributes.position.array;
+    for (let i = 0; i < fireflyBase.length; i++) {
+      const b = fireflyBase[i];
+      a[i * 3] = b.x + Math.sin(fireT * 0.5 + b.ph) * 1.3;
+      a[i * 3 + 1] = b.y + Math.sin(fireT * 0.9 + b.ph * 2) * 0.45;
+      a[i * 3 + 2] = b.z + Math.cos(fireT * 0.45 + b.ph) * 1.3;
+    }
+    fireflies.geometry.attributes.position.needsUpdate = true;
+  }
+
+  // Детализация: камни, пни, бревна, цветы, светящиеся грибы, светлячки
+  function buildDetails() {
+    const lim = MAP_SIZE * 0.92;
+    const rnd = (a, b) => a + Math.random() * (b - a);
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3(), eu = new THREE.Euler();
+    const col = new THREE.Color();
+    function put(n, geo, mat, place, colors) {
+      const im = new THREE.InstancedMesh(geo, mat, n);
+      im.frustumCulled = false;
+      for (let i = 0; i < n; i++) {
+        let x, z, t = 0;
+        do { x = rnd(-lim, lim); z = rnd(-lim, lim); } while (inWater(x, z, 1.5) && ++t < 8);
+        im.setMatrixAt(i, place(x, z));
+        if (colors) im.setColorAt(i, col.set(colors[(Math.random() * colors.length) | 0]));
+      }
+      im.instanceMatrix.needsUpdate = true;
+      if (im.instanceColor) im.instanceColor.needsUpdate = true;
+      scene.add(im);
+    }
+    // камни (большие ещё и коллизия)
+    put(90, new THREE.DodecahedronGeometry(1, 0), new THREE.MeshLambertMaterial({ color: 0x585862, flatShading: true }), (x, z) => {
+      const k = rnd(0.35, 1.3);
+      if (k > 0.9 && Math.hypot(x, z) > 10) obstacles.push({ x: x, z: z, r: k * 0.85 });
+      return m.compose(p.set(x, k * 0.35, z), q.setFromEuler(eu.set(rnd(0, 6), rnd(0, 6), rnd(0, 6))), s.set(k, k * 0.7, k));
+    });
+    // пни
+    put(45, new THREE.CylinderGeometry(0.35, 0.45, 0.5, 6), new THREE.MeshLambertMaterial({ color: 0x4a3524, flatShading: true }), (x, z) => {
+      const k = rnd(0.7, 1.3);
+      if (Math.hypot(x, z) > 10) obstacles.push({ x: x, z: z, r: 0.4 * k });
+      return m.compose(p.set(x, 0.25 * k, z), q.identity(), s.set(k, k, k));
+    });
+    // поваленные бревна
+    put(35, new THREE.CylinderGeometry(0.22, 0.22, 2.6, 6), new THREE.MeshLambertMaterial({ color: 0x4a3a28, flatShading: true }), (x, z) =>
+      m.compose(p.set(x, 0.2, z), q.setFromEuler(eu.set(0, rnd(0, 6.28), Math.PI / 2)), s.set(1, rnd(0.7, 1.4), 1)));
+    // цветы
+    put(520, new THREE.SphereGeometry(0.09, 4, 3), new THREE.MeshBasicMaterial({ color: 0xffffff }), (x, z) =>
+      m.compose(p.set(x, rnd(0.12, 0.3), z), q.identity(), s.set(1, 1, 1)), [0xd05aa0, 0xe0d060, 0xe0e0ff, 0xd07040, 0x9a70e0]);
+    // светящиеся грибы
+    put(170, new THREE.SphereGeometry(0.12, 5, 4), new THREE.MeshBasicMaterial({ color: 0xffffff }), (x, z) => {
+      const k = rnd(0.7, 1.6);
+      return m.compose(p.set(x, 0.08 * k, z), q.identity(), s.set(k, k * 0.6, k));
+    }, [0x55ffd0, 0x66e0ff, 0xb08cff]);
+
+    // светлячки (больше возле реки)
+    const N = 260, arr = new Float32Array(N * 3);
+    fireflyBase = [];
+    for (let i = 0; i < N; i++) {
+      let x, z;
+      if (Math.random() < 0.6) { z = rnd(-lim, lim); x = riverX(z) + rnd(-9, 9); }
+      else { x = rnd(-lim, lim); z = rnd(-lim, lim); }
+      fireflyBase.push({ x: x, y: rnd(0.4, 2.6), z: z, ph: rnd(0, 6.28) });
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(arr, 3));
+    fireflies = new THREE.Points(geo, new THREE.PointsMaterial({ color: 0xd8ff70, size: 0.25, transparent: true, opacity: 0.95, depthWrite: false, blending: THREE.AdditiveBlending }));
+    fireflies.frustumCulled = false;
+    scene.add(fireflies);
+    updateFireflies(0);
+  }
+
+  function freeSpot(minHide) {
+    const lim = MAP_SIZE * 0.88;
+    for (let t = 0; t < 40; t++) {
+      const x = (Math.random() * 2 - 1) * lim, z = (Math.random() * 2 - 1) * lim;
+      if (Math.hypot(x, z) < 14 || inWater(x, z, 5)) continue;
+      if (hideSpots.some(h => Math.hypot(x - h.x, z - h.z) < minHide)) continue;
+      if (obstacles.some(o => o.r > 1.5 && Math.hypot(x - o.x, z - o.z) < o.r + 3)) continue;
+      return [x, z];
+    }
+    return null;
+  }
+
+  // Деревья одним батчем (InstancedMesh) — иначе на телефоне будет лагать
+  function buildTrees() {
+    const n = treeData.length;
+    if (!n) return;
+    const mk = (geo, color) => {
+      const im = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial({ color: color, flatShading: true }), n);
+      im.frustumCulled = false;
+      scene.add(im);
+      return im;
+    };
+    const trunk = mk(new THREE.CylinderGeometry(0.18, 0.28, 1.4, 5), 0x3d2b1f);
+    const leaf1 = mk(new THREE.ConeGeometry(1, 1, 6), 0x1e3a22);
+    const leaf2 = mk(new THREE.ConeGeometry(1, 1, 5), 0x254a2a);
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3();
+    treeData.forEach((t, i) => {
+      trunk.setMatrixAt(i, m.compose(p.set(t.x, 0.7, t.z), q, s.set(1, 1, 1)));
+      leaf1.setMatrixAt(i, m.compose(p.set(t.x, 1.4 + t.h * 0.4, t.z), q, s.set(t.w, t.h, t.w)));
+      const k = t.two ? 1 : 0.001;
+      leaf2.setMatrixAt(i, m.compose(p.set(t.x, 1.8 + t.h * 0.55, t.z), q, s.set(t.w * 0.7 * k, t.h * 0.7 * k, t.w * 0.7 * k)));
+    });
+    [trunk, leaf1, leaf2].forEach(im => { im.instanceMatrix.needsUpdate = true; });
+  }
+
+  // Трава, камыш у реки и мелкие кусты-декор (без хитбоксов)
+  function buildFlora() {
+    const lim = MAP_SIZE * 0.93;
+    const rnd = (a, b) => a + Math.random() * (b - a);
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3();
+    function scatter(n, geo, color, emissive, sMin, sMax, hy, bank) {
+      const im = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial({ color: color, emissive: emissive, flatShading: true }), n);
+      im.frustumCulled = false;
+      for (let i = 0; i < n; i++) {
+        let x, z, t = 0;
+        do {
+          if (bank) { z = rnd(-lim, lim); x = riverX(z) + (Math.random() < 0.5 ? -1 : 1) * rnd(3.7, 7.5); }
+          else { x = rnd(-lim, lim); z = rnd(-lim, lim); }
+        } while (!bank && inWater(x, z, 0.3) && ++t < 6);
+        const k = rnd(sMin, sMax);
+        im.setMatrixAt(i, m.compose(p.set(x, k * hy * 0.5, z), q, s.set(k, k * hy, k)));
+      }
+      im.instanceMatrix.needsUpdate = true;
+      scene.add(im);
+    }
+    scatter(2600, new THREE.ConeGeometry(0.16, 1, 4), 0x2f7a2f, 0x0c2e0c, 0.5, 1.2, 0.9, false);
+    scatter(700, new THREE.ConeGeometry(0.12, 1, 4), 0x4a8a3a, 0x12320e, 1.0, 2.0, 1.2, true);
+    scatter(320, new THREE.SphereGeometry(1, 5, 4), 0x1f5a25, 0x0a280c, 0.5, 1.1, 0.7, false);
+  }
+
+  // Река + мосты
+  function buildRiver() {
+    const pos = [], idx = [];
+    let n = 0;
+    for (let z = -MAP_SIZE; z <= MAP_SIZE; z += 2) {
+      const cx = riverX(z);
+      pos.push(cx - 3.5, 0.05, z, cx + 3.5, 0.05, z);
+      if (n > 0) { const a = (n - 1) * 2; idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
+      n++;
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setIndex(idx);
+    g.computeVertexNormals();
+    scene.add(new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color: 0x1f5a99, emissive: 0x0a2a4a })));
+    const bridgeMat = new THREE.MeshLambertMaterial({ color: 0x5a4632, emissive: 0x150f0a, flatShading: true });
+    BRIDGES.forEach(b => {
+      const br = new THREE.Mesh(new THREE.BoxGeometry(10, 0.25, 3.6), bridgeMat);
+      br.position.set(riverX(b), 0.12, b);
+      scene.add(br);
+    });
+  }
+
+  function createStickman(kind) {
+    const group = new THREE.Group();
+    // kind: false/green, true/red catcher, 'purple', 'yellow' border patrol
+    let color = 0x2ecc71;
+    let emissive = 0x000000;
+    if (kind === 'purple') { color = 0xa55eea; emissive = 0x3a1a6a; }
+    else if (kind === 'yellow') { color = 0xf1c40f; emissive = 0x5a3a00; }
+    else if (kind) { color = 0xc0392b; }
+    const mat = new THREE.MeshLambertMaterial({ color: color, emissive: emissive, flatShading: true });
+
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.22, 6, 5), mat);
+    head.position.y = 1.55;
+    group.add(head);
+
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.15, 0.7, 5), mat);
+    body.position.y = 1.05;
+    group.add(body);
+
+    const legGeo = new THREE.CylinderGeometry(0.06, 0.07, 0.55, 4);
+    const legL = new THREE.Mesh(legGeo, mat);
+    legL.position.set(-0.1, 0.4, 0);
+    group.add(legL);
+    const legR = new THREE.Mesh(legGeo, mat);
+    legR.position.set(0.1, 0.4, 0);
+    group.add(legR);
+
+    const armGeo = new THREE.CylinderGeometry(0.05, 0.05, 0.5, 4);
+    const armL = new THREE.Mesh(armGeo, mat);
+    armL.position.set(-0.28, 1.15, 0);
+    armL.rotation.z = 0.3;
+    group.add(armL);
+    const armR = new THREE.Mesh(armGeo, mat);
+    armR.position.set(0.28, 1.15, 0);
+    armR.rotation.z = -0.3;
+    group.add(armR);
+
+    return group;
+  }
+
+  function spawnEntities() {
+    entities = [];
+
+    // Все выживальщики стартуют кучкой в центре (небольшая площадь)
+    for (let i = 0; i < 19; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const dist = Math.random() * 5.5;
+      const e = {
+        mesh: createStickman(false),
+        isCatcher: false,
+        superLeft: 1,
+        superBoost: 0,
+        x: Math.cos(angle) * dist,
+        z: Math.sin(angle) * dist,
+        yaw: Math.random() * Math.PI * 2,
+        stamina: 1,
+        sprintCd: 0,
+        sprinting: false,
+        alive: true,
+        stateTimer: 0,
+        targetYaw: 0
+      };
+      e.mesh.position.set(e.x, 0, e.z);
+      scene.add(e.mesh);
+      entities.push(e);
+    }
+
+    // Случайные роли: 5 быстрых (как у ловцов) и 3 «хвостика», которые держатся рядом с игроком
+    const botPool = entities.slice();
+    for (let i = botPool.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const t = botPool[i]; botPool[i] = botPool[j]; botPool[j] = t;
+    }
+    for (let i = 0; i < 5; i++) botPool[i].fast = true;
+    for (let i = 5; i < 8; i++) botPool[i].follower = true;
+
+    // +30 союзников с экспериментальными стратегиями (по 5 на каждую)
+    const STRATS = ['decoy', 'ambush', 'zigzag', 'edge', 'purple', 'split'];
+    for (let i = 0; i < 30; i++) {
+      let bx0 = 0, bz0 = 0;
+      for (let t = 0; t < 12; t++) {
+        const a = Math.random() * Math.PI;
+        const r = 8 + Math.random() * 34;
+        bx0 = Math.cos(a) * r;
+        bz0 = Math.sin(a) * r;
+        if (!inWater(bx0, bz0, 3)) break;
+      }
+      const e = {
+        mesh: createStickman(false),
+        isCatcher: false,
+        superLeft: 1,
+        superBoost: 0,
+        strat: STRATS[i % 6],
+        x: bx0,
+        z: bz0,
+        yaw: Math.random() * Math.PI * 2,
+        stamina: 1,
+        sprintCd: 0,
+        sprinting: false,
+        alive: true,
+        stateTimer: 0,
+        targetYaw: 0
+      };
+      e.mesh.position.set(e.x, 0, e.z);
+      scene.add(e.mesh);
+      entities.push(e);
+    }
+
+    // Ловцы стартуют сзади / дальше по одной стороне (за "линией")
+    for (let i = 0; i < 10; i++) {
+      const e = {
+        mesh: createStickman(true),
+        isCatcher: true,
+        sector: i * Math.PI * 2 / 10,
+        huntKey: null,
+        x: Math.cos(-Math.PI + (i + 0.5) * Math.PI / 10) * (30 + (i % 3) * 5),
+        z: Math.sin(-Math.PI + (i + 0.5) * Math.PI / 10) * (30 + (i % 3) * 5),   // сзади по Z
+        yaw: 0,                       // смотрят в сторону выживальщиков
+        stamina: 1,
+        sprintCd: 0,
+        sprinting: false,
+        alive: true,
+        stateTimer: 0,
+        targetYaw: 0
+      };
+      e.mesh.position.set(e.x, 0, e.z);
+      scene.add(e.mesh);
+      entities.push(e);
+    }
+
+    // Жёлтые пограничники: патрулируют край арены, бьют тех кто жмётся к забору
+    const BORDER_N = 6;
+    for (let i = 0; i < BORDER_N; i++) {
+      const side = i % 4; // 0 N, 1 E, 2 S, 3 W
+      const t = (Math.floor(i / 4) + 0.35 + (i * 0.17) % 1) % 1;
+      let bx, bz;
+      const h = arenaHalf - 2;
+      if (side === 0) { bx = -h + t * 2 * h; bz = -h; }
+      else if (side === 1) { bx = h; bz = -h + t * 2 * h; }
+      else if (side === 2) { bx = h - t * 2 * h; bz = h; }
+      else { bx = -h; bz = h - t * 2 * h; }
+      const e = {
+        mesh: createStickman('yellow'),
+        isCatcher: true,
+        isBorder: true,
+        patrolSide: side,
+        patrolT: t,
+        patrolDir: i % 2 === 0 ? 1 : -1,
+        huntKey: null,
+        x: bx,
+        z: bz,
+        yaw: 0,
+        stamina: 1,
+        sprintCd: 0,
+        sprinting: false,
+        alive: true,
+        stateTimer: 0,
+        targetYaw: 0
+      };
+      e.mesh.position.set(e.x, 0, e.z);
+      scene.add(e.mesh);
+      entities.push(e);
+    }
+
+    // Фиолетовые (3 шт.): просыпаются через 35 с, охотятся на ловцов
+    const pSpots = [[-16, 16], [0, 24], [16, 16]];
+    for (let i = 0; i < 3; i++) {
+      const e = {
+        mesh: createStickman('purple'),
+        isCatcher: false,
+        isPurple: true,
+        x: pSpots[i][0],
+        z: pSpots[i][1],
+        yaw: Math.PI,
+        stamina: 1,
+        sprintCd: 0,
+        sprinting: false,
+        alive: true,
+        stateTimer: 0,
+        targetYaw: 0
+      };
+      e.mesh.position.set(e.x, 0, e.z);
+      scene.add(e.mesh);
+      entities.push(e);
+    }
+
+    // Игрок тоже в центре
+    player.x = 0;
+    player.z = 0;
+  }
+
+  // ================== CONTROLS ==================
+  function setupControls() {
+    const base = document.getElementById('joystickBase');
+    const knob = document.getElementById('joystickKnob');
+    const zone = document.getElementById('joystickZone');
+    const lookZone = document.getElementById('lookZone');
+    const sprintBtn = document.getElementById('sprintBtn');
+    const flashBtn = document.getElementById('flashBtn');
+
+    let joyId = null;
+    zone.addEventListener('pointerdown', function(e) {
+      e.preventDefault();
+      joyId = e.pointerId;
+      zone.setPointerCapture(e.pointerId);
+      updateJoy(e);
+    }, { passive: false });
+    zone.addEventListener('pointermove', function(e) {
+      if (e.pointerId === joyId) updateJoy(e);
+    }, { passive: false });
+    zone.addEventListener('pointerup', function(e) {
+      if (e.pointerId === joyId) {
+        joyId = null;
+        joy.x = 0; joy.y = 0; joy.active = false;
+        knob.style.transform = 'translate(-50%, -50%)';
+      }
+    });
+    zone.addEventListener('pointercancel', function() {
+      joyId = null; joy.x = 0; joy.y = 0; joy.active = false;
+      knob.style.transform = 'translate(-50%, -50%)';
+    });
+
+    function updateJoy(e) {
+      const rect = base.getBoundingClientRect();
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+      let dx = e.clientX - cx;
+      let dy = e.clientY - cy;
+      const max = rect.width / 2 - 10;
+      const len = Math.hypot(dx, dy);
+      if (len > max) { dx = dx / len * max; dy = dy / len * max; }
+      knob.style.transform = 'translate(calc(-50% + ' + dx + 'px), calc(-50% + ' + dy + 'px))';
+      joy.x = dx / max;
+      joy.y = -dy / max;
+      joy.active = true;
+    }
+
+    let lookId = null;
+    lookZone.addEventListener('pointerdown', function(e) {
+      e.preventDefault();
+      lookId = e.pointerId;
+      look.lastX = e.clientX;
+      look.lastY = e.clientY;
+      look.active = true;
+      lookZone.setPointerCapture(e.pointerId);
+    }, { passive: false });
+    lookZone.addEventListener('pointermove', function(e) {
+      if (e.pointerId !== lookId || !look.active) return;
+      const dx = e.clientX - look.lastX;
+      const dy = e.clientY - look.lastY;
+      look.lastX = e.clientX;
+      look.lastY = e.clientY;
+      player.yaw -= dx * 0.005;
+      player.pitch -= dy * 0.004;
+      player.pitch = Math.max(-1.2, Math.min(1.2, player.pitch));
+    }, { passive: false });
+    lookZone.addEventListener('pointerup', function(e) {
+      if (e.pointerId === lookId) { lookId = null; look.active = false; }
+    });
+    lookZone.addEventListener('pointercancel', function() { lookId = null; look.active = false; });
+
+    sprintBtn.addEventListener('pointerdown', function(e) {
+      e.preventDefault();
+      sprintPressed = true;
+      sprintBtn.classList.add('active');
+    }, { passive: false });
+    sprintBtn.addEventListener('pointerup', function() {
+      sprintPressed = false;
+      sprintBtn.classList.remove('active');
+    });
+    sprintBtn.addEventListener('pointerleave', function() {
+      sprintPressed = false;
+      sprintBtn.classList.remove('active');
+    });
+
+    flashBtn.addEventListener('pointerdown', function(e) {
+      e.preventDefault();
+      if (battery > 0) {
+        flashlightOn = !flashlightOn;
+        flashBtn.classList.toggle('flash-on', flashlightOn);
+        flashLight.intensity = flashlightOn ? 20 : 0;
+      }
+    }, { passive: false });
+
+    const superBtnEl = document.getElementById('superBtn');
+    superBtnEl.addEventListener('pointerdown', function(e) {
+      e.preventDefault();
+      useSuper();
+    }, { passive: false });
+
+    const hideBtnEl = document.getElementById('hideBtn');
+    hideBtnEl.addEventListener('pointerdown', function(e) {
+      e.preventDefault();
+      hidePressed = true;
+      if (nearBush && hideCd <= 0 && hideTime > 0) {
+        isHidden = true;
+        hideBtnEl.classList.add('active');
+      }
+    }, { passive: false });
+    hideBtnEl.addEventListener('pointerup', function() {
+      hidePressed = false;
+      isHidden = false;
+      hideBtnEl.classList.remove('active');
+    });
+    hideBtnEl.addEventListener('pointerleave', function() {
+      hidePressed = false;
+      isHidden = false;
+      hideBtnEl.classList.remove('active');
+    });
+
+    window.addEventListener('keydown', function(e) {
+      keys[e.code] = true;
+      if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') sprintPressed = true;
+      if (e.code === 'KeyE') useSuper();
+      if (e.code === 'KeyF') {
+        if (battery > 0) {
+          flashlightOn = !flashlightOn;
+          flashBtn.classList.toggle('flash-on', flashlightOn);
+          flashLight.intensity = flashlightOn ? 20 : 0;
+        }
+      }
+      if (e.code === 'KeyC' || e.code === 'KeyH') {
+        hidePressed = true;
+        if (nearBush && hideCd <= 0 && hideTime > 0) {
+          isHidden = true;
+          hideBtnEl.classList.add('active');
+        }
+      }
+    });
+    window.addEventListener('keyup', function(e) {
+      keys[e.code] = false;
+      if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') sprintPressed = false;
+      if (e.code === 'KeyC' || e.code === 'KeyH') {
+        hidePressed = false;
+        isHidden = false;
+        document.getElementById('hideBtn').classList.remove('active');
+      }
+    });
+  }
+
+  function onResize() {
+    if (!camera || !renderer) return;
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  }
+
+  // ================== UPDATE ==================
+  function resolveCollision(obj, radius) {
+    for (let i = 0; i < obstacles.length; i++) {
+      const o = obstacles[i];
+      const dx = obj.x - o.x;
+      const dz = obj.z - o.z;
+      const dist = Math.hypot(dx, dz);
+      const minDist = radius + o.r;
+      if (dist < minDist && dist > 0.001) {
+        const push = (minDist - dist) / dist;
+        obj.x += dx * push;
+        obj.z += dz * push;
+      }
+    }
+  }
+
+  // сколько людей уже в укрытии (игрок + боты, включая идущих к нему)
+  function spotOccupancy(spot, exceptBot, ignorePlayer) {
+    let n = 0;
+    if (!ignorePlayer && isHidden && hiddenSpot === spot) n++;
+    for (let i = 0; i < entities.length; i++) {
+      const o = entities[i];
+      if (o === exceptBot || o.isCatcher || !o.alive) continue;
+      if (o.bushTarget === spot && (o.aiState === 'toBush' || o.aiState === 'hide')) n++;
+    }
+    return n;
+  }
+
+  // Суперспособность: мгновенный телепорт вперёд и ускорение ×3
+  function useSuper() {
+    if (!gameActive || !player.alive) return;
+    if (!cheats.superInf && (superCd > 0 || superUses >= SUPER_MAX)) return;
+    const sinY = Math.sin(player.yaw);
+    const cosY = Math.cos(player.yaw);
+    player.x += -sinY * SUPER_TP;
+    player.z += -cosY * SUPER_TP;
+    resolveCollision(player, PLAYER_RADIUS);
+    const bnd = arenaHalf - 0.5;
+    player.x = Math.max(-bnd, Math.min(bnd, player.x));
+    player.z = Math.max(-bnd, Math.min(bnd, player.z));
+    if (!cheats.superInf) { superCd = SUPER_CD; superUses++; }
+    superBoost = SUPER_BOOST;
+    isHidden = false;
+    hidePressed = false;
+    const hbEl = document.getElementById('hideBtn');
+    if (hbEl) hbEl.classList.remove('active');
+    camera.position.set(player.x, 1.6, player.z);
+  }
+
+  function updatePlayer(dt) {
+    if (!player.alive) return;
+
+    if (player.sprintCd > 0) {
+      player.sprintCd -= dt;
+      if (player.sprintCd <= 0) player.stamina = 1;
+    }
+
+    if (cheats.superInf) superCd = 0;
+    if (cheats.hideInf) { hideTime = HIDE_MAX; hideCd = 0; }
+    if (superCd > 0) superCd -= dt;
+    if (superBoost > 0) superBoost -= dt;
+    let moving = false;
+    let mx = 0, mz = 0;
+
+    if (joy.active) {
+      mx += joy.x;
+      mz += joy.y;
+      moving = Math.hypot(mx, mz) > 0.1;
+    }
+    if (keys['KeyW'] || keys['ArrowUp']) { mz += 1; moving = true; }
+    if (keys['KeyS'] || keys['ArrowDown']) { mz -= 1; moving = true; }
+    if (keys['KeyA'] || keys['ArrowLeft']) { mx -= 1; moving = true; }
+    if (keys['KeyD'] || keys['ArrowRight']) { mx += 1; moving = true; }
+
+    const len = Math.hypot(mx, mz);
+    if (len > 0) { mx /= len; mz /= len; }
+
+    let speed = PLAYER_SPEED;
+    player.sprinting = false;
+    if (inWater(player.x, player.z)) speed *= 0.55; // вода замедляет
+    if (superBoost > 0) speed *= SUPER_MULT;       // супер-ускорение ×3
+    if (sprintPressed && superBoost <= 0 && player.stamina > 0 && player.sprintCd <= 0 && moving) {
+      speed *= SPRINT_MULT;
+      player.sprinting = true;
+      player.stamina -= dt / PLAYER_SPRINT_TIME;
+      if (player.stamina <= 0) {
+        player.stamina = 0;
+        player.sprintCd = MY_SPRINT_CD;
+      }
+    }
+
+    // camera.rotation.y = yaw → вперёд = (-sin, 0, -cos)
+    const sin = Math.sin(player.yaw);
+    const cos = Math.cos(player.yaw);
+    // mx = strafe right, mz = forward
+    const dx = (mx * cos - mz * sin) * speed * dt;
+    const dz = (-mx * sin - mz * cos) * speed * dt;
+
+    player.x += dx;
+    player.z += dz;
+
+    // Коллизии с объектами
+    resolveCollision(player, PLAYER_RADIUS);
+
+    const bound = arenaHalf - 0.5;
+    player.x = Math.max(-bound, Math.min(bound, player.x));
+    player.z = Math.max(-bound, Math.min(bound, player.z));
+
+    // Прятки: кнопка ЗПМ рядом с кустом
+    if (hideCd > 0) hideCd -= dt;
+    nearBush = false;
+    nearSpot = null;
+    let bestD = 999;
+    for (let i = 0; i < hideSpots.length; i++) {
+      const h = hideSpots[i];
+      const dh = Math.hypot(player.x - h.x, player.z - h.z);
+      // кнопка только когда зашёл глубоко и в укрытии есть свободное место
+      if (dh < h.enter && dh < bestD && spotOccupancy(h, null, true) < h.cap) {
+        bestD = dh;
+        nearSpot = h;
+        nearBush = true;
+      }
+    }
+    // кнопка видна только у куста и если не на кулдауне / есть время
+    const hideBtn = document.getElementById('hideBtn');
+    if (nearBush && hideCd <= 0 && hideTime > 0) {
+      hideBtn.style.display = 'flex';
+    } else if (!isHidden) {
+      hideBtn.style.display = 'none';
+    }
+
+    if (isHidden) {
+      // продолжаем прятаться пока зажат/нажат ЗПМ и мы в зоне куста
+      if (nearBush && hideTime > 0 && (!hiddenSpot || nearSpot === hiddenSpot) && (hidePressed || hideBtn.classList.contains('active'))) {
+        hideTime -= dt;
+        if (hideTime <= 0) {
+          hideTime = 0;
+          isHidden = false;
+          hideCd = HIDE_CD;
+          hideBtn.classList.remove('active');
+          hideBtn.style.display = 'none';
+        }
+      } else {
+        // вышли из куста или отпустили — снимаем прятки
+        isHidden = false;
+        hideBtn.classList.remove('active');
+      }
+    } else if (hidePressed && nearBush && hideCd <= 0 && hideTime > 0) {
+      isHidden = true;
+      hideBtn.classList.add('active');
+    }
+
+    if (!isHidden && hideTime < HIDE_MAX && hideCd <= 0) {
+      hideTime = Math.min(HIDE_MAX, hideTime + dt * 0.4);
+    }
+
+    // запоминаем, в каком укрытии сидим
+    if (isHidden) { if (!hiddenSpot) hiddenSpot = nearSpot; } else { hiddenSpot = null; }
+
+    camera.position.set(player.x, 1.6, player.z);
+    camera.rotation.order = 'YXZ';
+    camera.rotation.y = player.yaw;
+    camera.rotation.x = player.pitch;
+
+    // Фонарь чуть вниз, чтобы лучше светил дорогу перед ногами
+    if (flashLight) {
+      flashLight.target.position.set(0, -0.35, -1);
+      flashLight.intensity = flashlightOn ? 40 : 0; // ярче и дальше
+    }
+    if (scene && scene.fog) {
+      // без фонарика — плотный туман вокруг игрока, с фонариком — видно далеко
+      const fogTarget = cheats.night ? 0.01 : (flashlightOn ? 0.02 : 0.1);
+      scene.fog.density += (fogTarget - scene.fog.density) * Math.min(1, dt * 5);
+      if (ambientRef) {
+        ambientRef.intensity += ((cheats.night ? 0.9 : 0.07) - ambientRef.intensity) * Math.min(1, dt * 5);
+        ambientRef.color.setHex(cheats.night ? 0x4a7a5a : 0x0a0a14);
+      }
+    }
+
+    if (flashlightOn) {
+      battery -= dt;
+      if (battery <= 0) {
+        battery = 0;
+        flashlightOn = false;
+        flashLight.intensity = 0;
+        document.getElementById('flashBtn').classList.remove('flash-on');
+      }
+    }
+  }
+
+  function updateEntities(dt) {
+    const px = player.x, pz = player.z;
+    const catchersActive = headstartLeft <= 0;
+    const purplesActive = (ROUND_TIME - timeLeft) >= PURPLE_ACTIVATE;
+
+    for (let i = 0; i < entities.length; i++) {
+      const e = entities[i];
+      if (!e.alive) continue;
+
+      if (e.sprintCd > 0) {
+        e.sprintCd -= dt;
+        if (e.sprintCd <= 0) e.stamina = 1;
+      }
+
+      e.stateTimer -= dt;
+      let speed = PLAYER_SPEED * (e.isCatcher ? CATCHER_SPEED_MULT : (e.isPurple ? PURPLE_SPEED_MULT : (e.fast ? CATCHER_SPEED_MULT : 1)));
+      e.sprinting = false;
+      if (inWater(e.x, e.z)) speed *= 0.55; // вода замедляет
+
+      // Во время форы ловцы стоят на месте
+      if ((e.isCatcher && !catchersActive) || (e.isPurple && !purplesActive)) {
+        e.mesh.position.set(e.x, 0, e.z);
+        e.mesh.rotation.y = e.yaw;
+        continue;
+      }
+
+      // супер-ускорение союзников
+      if (!e.isCatcher && !e.isPurple && e.superBoost > 0) {
+        e.superBoost -= dt;
+        speed *= SUPER_MULT;
+      }
+
+      // ===== ЖЁЛТЫЕ: патруль границы =====
+      if (e.isBorder) {
+        const edgeMargin = 11; // зона «у границы»
+        function distToEdge(x, z) {
+          return Math.min(arenaHalf - Math.abs(x), arenaHalf - Math.abs(z));
+        }
+        function isNearEdge(x, z) {
+          return distToEdge(x, z) < edgeMargin;
+        }
+        let prey = null, preyD = 999;
+        if (player.alive && !isHidden && isNearEdge(px, pz)) {
+          const d = Math.hypot(e.x - px, e.z - pz);
+          if (d < 28 && d < preyD) { preyD = d; prey = { x: px, z: pz, isP: true }; }
+        }
+        for (let j = 0; j < entities.length; j++) {
+          const o = entities[j];
+          if (!o.alive || o.isCatcher || o.isPurple || o.aiState === 'hide') continue;
+          if (!isNearEdge(o.x, o.z)) continue;
+          const d = Math.hypot(e.x - o.x, e.z - o.z);
+          if (d < 28 && d < preyD) { preyD = d; prey = { x: o.x, z: o.z, ref: o }; }
+        }
+        if (prey) {
+          // преследуем пока цель у края; если ушла вглубь — бросаем
+          if (!isNearEdge(prey.x, prey.z)) {
+            prey = null;
+          }
+        }
+        if (prey) {
+          const dirX = prey.x - e.x, dirZ = prey.z - e.z;
+          const dl = Math.hypot(dirX, dirZ) || 1;
+          if (preyD < 14 && e.stamina > 0 && e.sprintCd <= 0) {
+            speed *= SPRINT_MULT;
+            e.sprinting = true;
+            e.stamina -= dt / CATCHER_SPRINT_TIME;
+            if (e.stamina <= 0) { e.stamina = 0; e.sprintCd = CATCHER_SPRINT_CD; }
+          }
+          const sv = steerAvoid(e, dirX, dirZ);
+          const sl = Math.hypot(sv[0], sv[1]) || 1;
+          e.yaw = Math.atan2(sv[0], sv[1]);
+          e.x += (sv[0] / sl) * speed * 1.05 * dt;
+          e.z += (sv[1] / sl) * speed * 1.05 * dt;
+        } else {
+          // патруль по периметру текущей арены
+          e.patrolT = (e.patrolT || 0) + e.patrolDir * 0.07 * dt;
+          if (e.patrolT > 1) { e.patrolT = 1; e.patrolDir = -1; e.patrolSide = (e.patrolSide + 1) % 4; e.patrolT = 0; }
+          if (e.patrolT < 0) { e.patrolT = 0; e.patrolDir = 1; e.patrolSide = (e.patrolSide + 3) % 4; e.patrolT = 0; }
+          const h = Math.max(8, arenaHalf - 2.2);
+          let tx, tz;
+          const t = e.patrolT;
+          if (e.patrolSide === 0) { tx = -h + t * 2 * h; tz = -h; }
+          else if (e.patrolSide === 1) { tx = h; tz = -h + t * 2 * h; }
+          else if (e.patrolSide === 2) { tx = h - t * 2 * h; tz = h; }
+          else { tx = -h; tz = h - t * 2 * h; }
+          const dx = tx - e.x, dz = tz - e.z;
+          const dl = Math.hypot(dx, dz) || 1;
+          e.yaw = Math.atan2(dx, dz);
+          e.x += (dx / dl) * speed * 0.85 * dt;
+          e.z += (dz / dl) * speed * 0.85 * dt;
+        }
+        resolveCollision(e, 0.4);
+        const boundB = arenaHalf - 0.5;
+        e.x = Math.max(-boundB, Math.min(boundB, e.x));
+        e.z = Math.max(-boundB, Math.min(boundB, e.z));
+        e.mesh.position.set(e.x, 0, e.z);
+        e.mesh.rotation.y = e.yaw;
+        // ловят как обычные ловцы
+        if (catchersActive) {
+          if (player.alive && !isHidden && !cheats.god && Math.hypot(e.x - px, e.z - pz) < CATCH_DIST) {
+            player.alive = false;
+            endGame(false);
+          }
+          for (let j = 0; j < entities.length; j++) {
+            const o = entities[j];
+            if (o.isCatcher || o.isPurple || !o.alive) continue;
+            if (o.aiState === 'hide') continue;
+            if (Math.hypot(e.x - o.x, e.z - o.z) < CATCH_DIST) {
+              o.alive = false;
+              o.mesh.visible = false;
+            }
+          }
+        }
+        continue;
+      }
+
+      let pn = null, pdist = 999;
+      if (e.isCatcher && !e.isBorder && purplesActive) {
+        for (let j = 0; j < entities.length; j++) {
+          const o = entities[j];
+          if (!o.isPurple || !o.alive) continue;
+          const d = Math.hypot(e.x - o.x, e.z - o.z);
+          if (d < pdist) { pdist = d; pn = o; }
+        }
+      }
+      if (pn && pdist < 16) {
+        // фиолетовые рядом — ловец убегает от них и забывает про цель
+        e.targetRef = null;
+        e.huntKey = null;
+        e.chasingPlayer = false;
+        const pv = steerAvoid(e, e.x - pn.x, e.z - pn.z);
+        const pl = Math.hypot(pv[0], pv[1]) || 1;
+        if (pdist < 12 && e.stamina > 0 && e.sprintCd <= 0) {
+          speed *= SPRINT_MULT;
+          e.sprinting = true;
+          e.stamina -= dt / CATCHER_SPRINT_TIME;
+          if (e.stamina <= 0) { e.stamina = 0; e.sprintCd = CATCHER_SPRINT_CD; }
+        }
+        e.yaw = Math.atan2(pv[0], pv[1]);
+        e.x += (pv[0] / pl) * speed * dt;
+        e.z += (pv[1] / pl) * speed * dt;
+      } else if (e.isCatcher) {
+        let nearest = null;
+        let bestScore = 999;
+        // штраф за цель, на которую уже давят другие ловцы — чтобы не бегали толпой
+        const crowd = (key) => {
+          let c = 0;
+          for (let q = 0; q < entities.length; q++) {
+            const o2 = entities[q];
+            if (o2 !== e && o2.isCatcher && o2.huntKey === key) c++;
+          }
+          return c >= 2 ? 12 * (c - 1) : 0;
+        };
+        let nearestDist = 999;
+        if (player.alive && !isHidden) {
+          const d = Math.hypot(e.x - px, e.z - pz);
+          const sc = d + crowd('P');
+          if (d < CATCHER_VISION && sc < bestScore) { bestScore = sc; nearestDist = d; nearest = { x: px, z: pz, p: true, key: 'P' }; }
+        }
+        for (let j = 0; j < entities.length; j++) {
+          const o = entities[j];
+          if (o === e || o.isCatcher || o.isPurple || !o.alive || o.aiState === 'hide') continue;
+          const d = Math.hypot(e.x - o.x, e.z - o.z);
+          const sc = d + crowd(o);
+          if (d < CATCHER_VISION && sc < bestScore) { bestScore = sc; nearestDist = d; nearest = { x: o.x, z: o.z, ref: o, key: o }; }
+        }
+
+        // ловец теряет спрятавшегося игрока
+        if (isHidden && player.alive && e.chasingPlayer) {
+          e.searchTimer = 4;
+          e.searchX = px;
+          e.searchZ = pz;
+        }
+        e.chasingPlayer = !!(nearest && nearest.p);
+        e.targetRef = nearest;
+        e.huntKey = nearest ? nearest.key : null;
+        // ОКРУЖЕНИЕ: несколько ловцов на одну цель расходятся по кольцу вокруг неё, потом сжимают
+        if (nearest && nearestDist > 4) {
+          const grp = [];
+          for (let q = 0; q < entities.length; q++) {
+            const o2 = entities[q];
+            if (o2.isCatcher && (o2 === e || (o2.huntKey === nearest.key && Math.hypot(o2.x - nearest.x, o2.z - nearest.z) < 32))) grp.push(o2);
+          }
+          if (grp.length >= 2) {
+            const ang = (c) => Math.atan2(c.z - nearest.z, c.x - nearest.x);
+            grp.sort((a, b) => ang(a) - ang(b));
+            const n = grp.length;
+            const k = grp.indexOf(e);
+            const base = ang(grp[0]);
+            let avg = 0;
+            for (let q = 0; q < n; q++) avg += Math.hypot(grp[q].x - nearest.x, grp[q].z - nearest.z);
+            avg /= n;
+            const R = Math.max(2.5, Math.min(14, avg * 0.55));
+            const slot = base + (k * Math.PI * 2) / n;
+            const ax = nearest.x + Math.cos(slot) * R;
+            const az = nearest.z + Math.sin(slot) * R;
+            // дошёл до своего места в кольце — бросается на цель
+            if (Math.hypot(ax - e.x, az - e.z) > 1.8) {
+              nearest = { x: ax, z: az, p: nearest.p, ref: nearest.ref, key: nearest.key };
+            }
+          }
+        }
+        if (nearest && nearest.p) e.searchTimer = 0;
+
+        if (e.searchTimer > 0 && (!nearest || nearestDist > 6)) {
+          e.searchTimer -= dt;
+          const sx = e.searchX - e.x;
+          const sz = e.searchZ - e.z;
+          const sd = Math.hypot(sx, sz);
+          if (sd > 1) {
+            e.yaw = Math.atan2(sx, sz);
+            e.x += (sx / sd) * speed * 0.7 * dt;
+            e.z += (sz / sd) * speed * 0.7 * dt;
+          } else {
+            e.searchTimer = 0;
+          }
+        } else if (nearest) {
+          const dirX = nearest.x - e.x;
+          const dirZ = nearest.z - e.z;
+          const dist = Math.hypot(dirX, dirZ) || 1;
+          e.yaw = Math.atan2(dirX, dirZ);
+          if (nearestDist < 18 && e.stamina > 0 && e.sprintCd <= 0) {
+            speed *= SPRINT_MULT;
+            e.sprinting = true;
+            e.stamina -= dt / CATCHER_SPRINT_TIME;
+            if (e.stamina <= 0) {
+              e.stamina = 0;
+              e.sprintCd = CATCHER_SPRINT_CD;
+            }
+          }
+          e.x += (dirX / dist) * speed * dt;
+          e.z += (dirZ / dist) * speed * dt;
+        } else {
+          // никого не видно — бродит по парку
+          if (e.stateTimer <= 0) {
+            let ta = 0, tr = 0, tx2 = 0, tz2 = 0;
+            // каждый ловец патрулирует свой сектор — по одиночке
+            for (let q = 0; q < 6; q++) {
+              ta = (e.sector || 0) + (Math.random() - 0.5) * 1.0;
+              tr = 12 + Math.random() * 72;
+              tx2 = Math.cos(ta) * tr;
+              tz2 = Math.sin(ta) * tr;
+              if (!inWater(tx2, tz2, 2)) break;
+            }
+            e.targetX = tx2;
+            e.targetZ = tz2;
+            e.stateTimer = 3 + Math.random() * 4;
+          }
+          const wx = (e.targetX || 0) - e.x;
+          const wz = (e.targetZ || 0) - e.z;
+          const wd = Math.hypot(wx, wz) || 1;
+          if (wd < 2) e.stateTimer = 0;
+          e.yaw = Math.atan2(wx, wz);
+          e.x += (wx / wd) * speed * 0.6 * dt;
+          e.z += (wz / wd) * speed * 0.6 * dt;
+        }
+      } else if (e.isPurple) {
+        // ===== ФИОЛЕТОВЫЕ: охотятся на ловцов, боятся зелёных и игрока =====
+        let tgt = null, td2 = 999;
+        for (let j = 0; j < entities.length; j++) {
+          const o = entities[j];
+          if (!o.isCatcher || !o.alive) continue;
+          const d = Math.hypot(e.x - o.x, e.z - o.z);
+          if (d < td2 && d < 70) { td2 = d; tgt = o; }
+        }
+        let rx = 0, rz = 0, nearFear = 999;
+        const fear = (fx0, fz0) => {
+          const d = Math.hypot(e.x - fx0, e.z - fz0);
+          if (d > 0 && d < 12) {
+            const w = (12 - d) / 12;
+            rx += (e.x - fx0) / d * w;
+            rz += (e.z - fz0) / d * w;
+            if (d < nearFear) nearFear = d;
+          }
+        };
+        if (player.alive) fear(px, pz);
+        for (let j = 0; j < entities.length; j++) {
+          const o = entities[j];
+          if (o.isCatcher || o.isPurple || !o.alive) continue;
+          fear(o.x, o.z);
+        }
+        let dx = 0, dz = 0;
+        if (tgt) {
+          dx = (tgt.x - e.x) / td2;
+          dz = (tgt.z - e.z) / td2;
+        } else {
+          if (e.stateTimer <= 0 || Math.hypot((e.targetX || 0) - e.x, (e.targetZ || 0) - e.z) < 2) {
+            e.targetX = (Math.random() - 0.5) * MAP_SIZE * 1.4;
+            e.targetZ = (Math.random() - 0.5) * MAP_SIZE * 1.4;
+            e.stateTimer = 6 + Math.random() * 6;
+          }
+          const wx2 = e.targetX - e.x, wz2 = e.targetZ - e.z;
+          const wl2 = Math.hypot(wx2, wz2) || 1;
+          dx = wx2 / wl2 * 0.6;
+          dz = wz2 / wl2 * 0.6;
+        }
+        dx += rx * 2.5;
+        dz += rz * 2.5;
+        if (tgt && td2 < 16 && nearFear > 6 && e.stamina > 0 && e.sprintCd <= 0) {
+          speed *= SPRINT_MULT;
+          e.sprinting = true;
+          e.stamina -= dt / CATCHER_SPRINT_TIME;
+          if (e.stamina <= 0) { e.stamina = 0; e.sprintCd = CATCHER_SPRINT_CD; }
+        }
+        const pv2 = steerAvoid(e, dx, dz);
+        const pl2 = Math.hypot(pv2[0], pv2[1]) || 1;
+        e.yaw = Math.atan2(pv2[0], pv2[1]);
+        e.x += (pv2[0] / pl2) * speed * dt;
+        e.z += (pv2[1] / pl2) * speed * dt;
+      } else {
+        // ===== Умный ИИ союзников =====
+        let nearestCatcher = null;
+        let nearestDist = 999;
+        let threatX = 0, threatZ = 0, threatCount = 0;
+        let hunted = false;
+        const catcherList = [];
+        for (let j = 0; j < entities.length; j++) {
+          const o = entities[j];
+          if (!o.isCatcher || !o.alive || !catchersActive) continue; // во время форы ловцов для ботов нет
+          const d = Math.hypot(e.x - o.x, e.z - o.z);
+          if (d < nearestDist) { nearestDist = d; nearestCatcher = o; }
+          catcherList.push(o);
+          if (d < 8 && o.targetRef && o.targetRef.ref === e) hunted = true;
+          if (d < 22) {
+            threatX += (e.x - o.x) / (d || 1);
+            threatZ += (e.z - o.z) / (d || 1);
+            threatCount++;
+          }
+        }
+
+        // состояние: hide / flee / wander
+        if (!e.aiState) e.aiState = 'wander';
+        if (!e.hideTimer) e.hideTimer = 0;
+        if (!e.bushTarget) e.bushTarget = null;
+
+        const thr = e.strat === 'ambush' ? 32 : (e.strat === 'decoy' ? 11 : 18);
+        if (nearestCatcher && nearestDist < thr) {
+          // угроза — бежим или в куст
+          if (e.aiState !== 'hide' && nearestDist < (e.strat === 'ambush' ? 30 : 14) && hideSpots.length > 0) {
+            // ищем ближайший куст подальше от ловца
+            let bestBush = null, bestScore = -999;
+            for (let b = 0; b < hideSpots.length; b++) {
+              const bush = hideSpots[b];
+              if (spotOccupancy(bush, e) >= bush.cap) continue; // место занято
+              const dBush = Math.hypot(e.x - bush.x, e.z - bush.z);
+              let dCatch = 999;
+              for (let c = 0; c < catcherList.length; c++) {
+                dCatch = Math.min(dCatch, Math.hypot(catcherList[c].x - bush.x, catcherList[c].z - bush.z));
+              }
+              if (dCatch < dBush * 1.1 + 3) continue; // ловец доберётся первым
+              const score = dCatch - dBush * 0.6;
+              if (score > bestScore && dBush < 28) {
+                bestScore = score;
+                bestBush = bush;
+              }
+            }
+            if (bestBush && bestScore > 2) {
+              e.bushTarget = bestBush;
+              e.aiState = 'toBush';
+            } else {
+              e.aiState = 'flee';
+            }
+          } else if (e.aiState !== 'toBush' && e.aiState !== 'hide') {
+            e.aiState = 'flee';
+          }
+        } else if (e.aiState === 'flee' || e.aiState === 'toBush') {
+          if (nearestDist > 20) e.aiState = 'wander';
+        }
+
+        if (e.aiState === 'toBush' && e.bushTarget) {
+          const bx = e.bushTarget.x - e.x;
+          const bz = e.bushTarget.z - e.z;
+          const bd = Math.hypot(bx, bz) || 1;
+          if (bd < e.bushTarget.arrive) {
+            // дошли — прячемся, если место ещё есть
+            if (spotOccupancy(e.bushTarget, e) >= e.bushTarget.cap) {
+              e.aiState = 'flee';
+              e.bushTarget = null;
+            } else {
+              e.aiState = 'hide';
+              e.hideTimer = 6 + Math.random() * 10 + (e.strat === 'ambush' ? 6 : 0);
+              e.hideExtra = 0;
+              if (e.bushTarget.type === 'bush') {
+                e.x = e.bushTarget.x + (Math.random() - 0.5) * 0.8;
+                e.z = e.bushTarget.z + (Math.random() - 0.5) * 0.8;
+              }
+            }
+          } else {
+            if (hunted && e.stamina > 0 && e.sprintCd <= 0) {
+              speed *= SPRINT_MULT;
+              e.sprinting = true;
+              e.stamina -= dt / (e.fast ? CATCHER_SPRINT_TIME : PLAYER_SPRINT_TIME);
+              if (e.stamina <= 0) { e.stamina = 0; e.sprintCd = e.fast ? CATCHER_SPRINT_CD : PLAYER_SPRINT_CD; }
+            }
+            const sv = steerAvoid(e, bx, bz);
+            const sl = Math.hypot(sv[0], sv[1]) || 1;
+            e.yaw = Math.atan2(sv[0], sv[1]);
+            e.x += (sv[0] / sl) * speed * dt;
+            e.z += (sv[1] / sl) * speed * dt;
+          }
+        } else if (e.aiState === 'hide') {
+          e.hideTimer -= dt;
+          // стоим в кусте, чуть шевелимся
+          e.x += (Math.random() - 0.5) * 0.3 * dt;
+          e.z += (Math.random() - 0.5) * 0.3 * dt;
+          if (e.hideTimer <= 0 && nearestCatcher && nearestDist < 10 && (e.hideExtra || 0) < 12) {
+            e.hideTimer = 0.5; // ловец рядом — пересиживаем
+            e.hideExtra = (e.hideExtra || 0) + 0.5;
+          }
+          if (e.hideTimer <= 0) {
+            e.aiState = 'flee';
+            e.bushTarget = null;
+          }
+        } else if (e.aiState === 'flee' && nearestCatcher) {
+          // супер 1 раз за игру: телепорт + буст, если ловец очень близко
+          if ((e.superLeft || 0) > 0 && nearestDist < 7.5 && e.superBoost <= 0) {
+            const ang = Math.atan2(e.x - nearestCatcher.x, e.z - nearestCatcher.z);
+            e.x += Math.sin(ang) * SUPER_TP;
+            e.z += Math.cos(ang) * SUPER_TP;
+            e.superLeft = 0;
+            e.superBoost = SUPER_BOOST;
+            e.yaw = ang;
+          }
+          // убегаем от суммарной угрозы + небольшое боковое смещение
+          let fx = threatCount > 0 ? threatX / threatCount : (e.x - nearestCatcher.x);
+          let fz = threatCount > 0 ? threatZ / threatCount : (e.z - nearestCatcher.z);
+          // перпендикуляр для разноса путей
+          const side = (e.x * 0.13 + e.z * 0.07) % 2 > 1 ? 1 : -1;
+          fx += -fz * 0.35 * side;
+          fz += fx * 0.35 * side;
+          // экспериментальные стратегии бегства
+          if (e.strat === 'zigzag') {
+            const zzk = Math.sin(performance.now() / 1000 * 3 + e.x * 0.5) * 0.9;
+            const zx0 = fx, zz0 = fz;
+            fx += -zz0 * zzk;
+            fz += zx0 * zzk;
+          } else if (e.strat === 'purple' && purplesActive) {
+            let pu = null, pud = 60;
+            for (let j = 0; j < entities.length; j++) {
+              const o = entities[j];
+              if (!o.isPurple || !o.alive) continue;
+              const d = Math.hypot(e.x - o.x, e.z - o.z);
+              if (d < pud) { pud = d; pu = o; }
+            }
+            if (pu) {
+              fx = fx * 0.5 + (pu.x - e.x) / pud * 0.9;
+              fz = fz * 0.5 + (pu.z - e.z) / pud * 0.9;
+            }
+          }
+          const sf = steerAvoid(e, fx, fz);
+          fx = sf[0]; fz = sf[1];
+          const fd = Math.hypot(fx, fz) || 1;
+          e.yaw = Math.atan2(fx, fz);
+          if (hunted && e.stamina > 0 && e.sprintCd <= 0) {
+            speed *= SPRINT_MULT;
+            e.sprinting = true;
+            e.stamina -= dt / (e.fast ? CATCHER_SPRINT_TIME : PLAYER_SPRINT_TIME);
+            if (e.stamina <= 0) { e.stamina = 0; e.sprintCd = e.fast ? CATCHER_SPRINT_CD : PLAYER_SPRINT_CD; }
+          }
+          e.x += (fx / fd) * speed * dt;
+          e.z += (fz / fd) * speed * dt;
+        } else if (e.follower && player.alive) {
+          // «хвостик» — держится рядом с игроком
+          const fdx = px - e.x, fdz = pz - e.z;
+          const fdist = Math.hypot(fdx, fdz) || 1;
+          if (fdist > 4) {
+            const fv = steerAvoid(e, fdx, fdz);
+            const fl = Math.hypot(fv[0], fv[1]) || 1;
+            e.yaw = Math.atan2(fv[0], fv[1]);
+            const kf = fdist > 14 ? 1.0 : 0.65;
+            e.x += (fv[0] / fl) * speed * kf * dt;
+            e.z += (fv[1] / fl) * speed * kf * dt;
+          } else {
+            e.yaw = Math.atan2(fdx, fdz);
+          }
+        } else {
+          // спокойный бродяга — идём к случайной точке / вдоль аллей
+          if (e.stateTimer <= 0) {
+            const mode = Math.random();
+            if (mode < 0.4) {
+              // к площади / центру аллей
+              e.targetX = (Math.random() - 0.5) * 16;
+              e.targetZ = (Math.random() - 0.5) * 16;
+            } else if (mode < 0.7) {
+              e.targetX = (Math.random() - 0.5) * MAP_SIZE * 1.2;
+              e.targetZ = (Math.random() - 0.5) * 8;
+            } else {
+              e.targetX = (Math.random() - 0.5) * 8;
+              e.targetZ = (Math.random() - 0.5) * MAP_SIZE * 1.2;
+            }
+            e.stateTimer = 2.5 + Math.random() * 4;
+            // умнее: из нескольких точек берём дальше от ловцов и не в воде
+            let bestS = -1e9;
+            for (let c = 0; c < 5; c++) {
+              const cx = (Math.random() - 0.5) * MAP_SIZE * 1.6;
+              const cz = (Math.random() - 0.5) * MAP_SIZE * 1.6;
+              if (inWater(cx, cz, 2)) continue;
+              let md = 999;
+              for (let k = 0; k < entities.length; k++) {
+                const ca = entities[k];
+                if (ca.isCatcher) md = Math.min(md, Math.hypot(ca.x - cx, ca.z - cz));
+              }
+              const sc = md - 0.3 * Math.hypot(cx - e.x, cz - e.z) + Math.random() * 10;
+              if (sc > bestS) { bestS = sc; e.targetX = cx; e.targetZ = cz; }
+            }
+            e.stateTimer = 5 + Math.random() * 6;
+            if (e.strat === 'edge') {
+              // периметр: держимся у края карты подальше от ловцов
+              let bs = -1e9;
+              for (let c = 0; c < 4; c++) {
+                const ea = Math.random() * Math.PI * 2;
+                const er = MAP_SIZE * (0.72 + Math.random() * 0.16);
+                const cx = Math.cos(ea) * er, cz = Math.sin(ea) * er;
+                if (inWater(cx, cz, 2)) continue;
+                let md = 999;
+                for (let k = 0; k < entities.length; k++) {
+                  const ca = entities[k];
+                  if (ca.isCatcher && ca.alive) md = Math.min(md, Math.hypot(ca.x - cx, ca.z - cz));
+                }
+                const sc = md - 0.2 * Math.hypot(cx - e.x, cz - e.z);
+                if (sc > bs) { bs = sc; e.targetX = cx; e.targetZ = cz; }
+              }
+            } else if (e.strat === 'split') {
+              // рассеивание: идём туда, где меньше других союзников
+              let bs = -1e9;
+              for (let c = 0; c < 6; c++) {
+                const cx = (Math.random() - 0.5) * MAP_SIZE * 1.6;
+                const cz = (Math.random() - 0.5) * MAP_SIZE * 1.6;
+                if (inWater(cx, cz, 2)) continue;
+                let md = 999;
+                for (let k = 0; k < entities.length; k++) {
+                  const ca = entities[k];
+                  if (ca !== e && !ca.isCatcher && ca.alive) md = Math.min(md, Math.hypot(ca.x - cx, ca.z - cz));
+                }
+                const sc = md - 0.15 * Math.hypot(cx - e.x, cz - e.z);
+                if (sc > bs) { bs = sc; e.targetX = cx; e.targetZ = cz; }
+              }
+            } else if (e.strat === 'decoy' && nearestCatcher && nearestDist < 45) {
+              // приманка: кружим вокруг ловца на 15 м, отвлекая его от других
+              const oa = Math.atan2(e.z - nearestCatcher.z, e.x - nearestCatcher.x) + 0.6;
+              e.targetX = nearestCatcher.x + Math.cos(oa) * 15;
+              e.targetZ = nearestCatcher.z + Math.sin(oa) * 15;
+              e.stateTimer = 1;
+            }
+          }
+          const tx = (e.targetX || 0) - e.x;
+          const tz = (e.targetZ || 0) - e.z;
+          const td = Math.hypot(tx, tz) || 1;
+          if (td < 2) e.stateTimer = 0;
+          const wv = steerAvoid(e, tx, tz);
+          const wl = Math.hypot(wv[0], wv[1]) || 1;
+          e.yaw = Math.atan2(wv[0], wv[1]);
+          e.x += (wv[0] / wl) * speed * (e.strat === 'decoy' ? 0.9 : 0.6) * dt;
+          e.z += (wv[1] / wl) * speed * (e.strat === 'decoy' ? 0.9 : 0.6) * dt;
+        }
+      }
+
+      resolveCollision(e, 0.4);
+
+      const bound = arenaHalf - 0.5;
+      e.x = Math.max(-bound, Math.min(bound, e.x));
+      e.z = Math.max(-bound, Math.min(bound, e.z));
+
+      e.mesh.position.set(e.x, 0, e.z);
+      e.mesh.rotation.y = e.yaw;
+
+      if (e.isPurple && purplesActive) {
+        for (let j = 0; j < entities.length; j++) {
+          const o = entities[j];
+          if (!o.isCatcher || !o.alive) continue;
+          if (Math.hypot(e.x - o.x, e.z - o.z) < PURPLE_CATCH_DIST) {
+            o.alive = false;
+            o.mesh.visible = false;
+          }
+        }
+        if (!entities.some(function(o) { return o.isCatcher && o.alive; })) {
+          endGame(true, 'Фиолетовые переловили всех ловцов!');
+        }
+      }
+
+      if (e.isCatcher && catchersActive) {
+        if (player.alive && !isHidden && !cheats.god && Math.hypot(e.x - px, e.z - pz) < CATCH_DIST) {
+          player.alive = false;
+          endGame(false);
+        }
+        for (let j = 0; j < entities.length; j++) {
+          const o = entities[j];
+          if (o.isCatcher || o.isPurple || !o.alive) continue;
+          if (o.aiState === 'hide') continue; // спрятался в кусте
+          if (Math.hypot(e.x - o.x, e.z - o.z) < CATCH_DIST) {
+            o.alive = false;
+            o.mesh.visible = false;
+          }
+        }
+      }
+    }
+  }
+
+  function worldToMap(x, z, size, half) {
+    // x,z → canvas coords (центр = 0,0)
+    const scale = size / (half * 2);
+    return {
+      mx: size / 2 + x * scale,
+      my: size / 2 + z * scale
+    };
+  }
+
+  function drawMap(canvas, isDay, showAll) {
+    const ctx = canvas.getContext('2d');
+    const size = canvas.width;
+    const half = MAP_SIZE * 0.98;
+    // текущая зона сужения (поверх полной карты)
+    const zoneHalf = arenaHalf;
+
+    // фон
+    if (isDay) {
+      ctx.fillStyle = '#b8c998';
+      ctx.fillRect(0, 0, size, size);
+      // трава чуть темнее по краям
+      ctx.fillStyle = '#a8b888';
+      ctx.fillRect(0, 0, size, 8);
+      ctx.fillRect(0, size - 8, size, 8);
+    } else {
+      ctx.fillStyle = '#0f1a0f';
+      ctx.fillRect(0, 0, size, size);
+    }
+
+    // площадь
+    const p = worldToMap(0, 0, size, half);
+    ctx.beginPath();
+    ctx.arc(p.mx, p.my, size * 0.07, 0, Math.PI * 2);
+    ctx.fillStyle = isDay ? '#9a9a7a' : '#2a2a22';
+    ctx.fill();
+
+    // аллеи (упрощённо)
+    ctx.strokeStyle = isDay ? '#8a8a6a' : '#22221a';
+    ctx.lineWidth = Math.max(2, size * 0.025);
+    ctx.beginPath();
+    const a1 = worldToMap(0, -half, size, half);
+    const a2 = worldToMap(0, half, size, half);
+    ctx.moveTo(a1.mx, a1.my); ctx.lineTo(a2.mx, a2.my);
+    const a3 = worldToMap(-half, 0, size, half);
+    const a4 = worldToMap(half, 0, size, half);
+    ctx.moveTo(a3.mx, a3.my); ctx.lineTo(a4.mx, a4.my);
+    ctx.stroke();
+
+    // река
+    ctx.strokeStyle = isDay ? '#4a90d0' : '#1c3f70';
+    ctx.lineWidth = Math.max(2, 7 * size / (half * 2));
+    ctx.beginPath();
+    for (let z = -half; z <= half; z += 3) {
+      const rp = worldToMap(riverX(z), z, size, half);
+      if (z === -half) ctx.moveTo(rp.mx, rp.my); else ctx.lineTo(rp.mx, rp.my);
+    }
+    ctx.stroke();
+
+    // здания
+    const buildings = [
+      [-28, -26], [30, -22], [-32, 24], [26, 28], [0, 34],
+      [-62, -46], [60, 50], [-64, 52], [14, -66]
+    ];
+    ctx.fillStyle = isDay ? '#6a6a72' : '#3a3a42';
+    buildings.forEach(b => {
+      const bp = worldToMap(b[0], b[1], size, half);
+      const s = size * 0.045;
+      ctx.fillRect(bp.mx - s, bp.my - s, s * 2, s * 2);
+    });
+
+    // кусты (места для пряток)
+    for (let i = 0; i < hideSpots.length; i++) {
+      const hp = worldToMap(hideSpots[i].x, hideSpots[i].z, size, half);
+      ctx.beginPath();
+      const isBin = hideSpots[i].type === 'bin';
+      ctx.arc(hp.mx, hp.my, isBin ? (isDay ? 4 : 2.5) : (isDay ? 7 : 4), 0, Math.PI * 2);
+      ctx.fillStyle = isBin ? (isDay ? '#d9a441' : '#f0c060') : (isDay ? '#3f8f3f' : '#7be07b');
+      ctx.fill();
+      ctx.strokeStyle = isDay ? '#1f5f1f' : '#2f6f2f';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+
+    // забор (исходный периметр)
+    ctx.strokeStyle = isDay ? '#5a4a3a' : '#3a2a1a';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(4, 4, size - 8, size - 8);
+    // текущая сужающаяся зона
+    if (zoneHalf < half - 0.5) {
+      const z1 = worldToMap(-zoneHalf, -zoneHalf, size, half);
+      const z2 = worldToMap(zoneHalf, zoneHalf, size, half);
+      ctx.strokeStyle = isDay ? '#c45c26' : '#ff6b35';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([4, 3]);
+      ctx.strokeRect(z1.mx, z1.my, z2.mx - z1.mx, z2.my - z1.my);
+      ctx.setLineDash([]);
+    }
+
+    // боты
+    if (showAll || !isDay) {
+      for (let i = 0; i < entities.length; i++) {
+        const e = entities[i];
+        if (!e.alive) continue;
+        const ep = worldToMap(e.x, e.z, size, half);
+        ctx.beginPath();
+        ctx.arc(ep.mx, ep.my, isDay ? 4 : 3, 0, Math.PI * 2);
+        ctx.fillStyle = e.isBorder ? '#f1c40f' : (e.isCatcher ? '#e74c3c' : (e.isPurple ? '#a855f7' : '#2ecc71'));
+        ctx.fill();
+      }
+    }
+
+    // игрок
+    const pp = worldToMap(player.x, player.z, size, half);
+    ctx.beginPath();
+    ctx.arc(pp.mx, pp.my, isDay ? 6 : 5, 0, Math.PI * 2);
+    ctx.fillStyle = '#60a5fa';
+    ctx.fill();
+    // направление взгляда
+    ctx.beginPath();
+    ctx.moveTo(pp.mx, pp.my);
+    ctx.lineTo(
+      pp.mx - Math.sin(player.yaw) * (isDay ? 12 : 9),
+      pp.my - Math.cos(player.yaw) * (isDay ? 12 : 9)
+    );
+    ctx.strokeStyle = '#60a5fa';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
+
+  function updateUI() {
+    const m = Math.floor(timeLeft / 60);
+    const s = Math.floor(timeLeft % 60);
+    document.getElementById('timerVal').textContent = m + ':' + (s < 10 ? '0' : '') + s;
+    let cg = player.alive ? 1 : 0, cc = 0, cp = 0;
+    for (let i = 0; i < entities.length; i++) {
+      const o = entities[i];
+      if (!o.alive) continue;
+      if (o.isBorder) { /* yellow counted below */ }
+      else if (o.isCatcher) cc++;
+      else if (o.isPurple) cp++;
+      else cg++;
+    }
+    let cy = 0;
+    for (let i = 0; i < entities.length; i++) {
+      if (entities[i].alive && entities[i].isBorder) cy++;
+    }
+    document.getElementById('counters').innerHTML =
+      '<div style="color:#4ade80">● ЗЕЛЁНЫЕ ' + cg + '</div>' +
+      '<div style="color:#f87171">● ЛОВЦЫ ' + cc + '</div>' +
+      '<div style="color:#f1c40f">● ЖЁЛТЫЕ ' + cy + '</div>' +
+      '<div style="color:#c084fc">● ФИОЛЕТ. ' + cp + '</div>';
+    const pl = document.getElementById('purpleLabel');
+    const elapsedT = ROUND_TIME - timeLeft;
+    if (cp === 0 || !gameActive) pl.textContent = '';
+    else if (elapsedT < PURPLE_ACTIVATE) pl.textContent = 'ФИОЛЕТОВЫЕ ЧЕРЕЗ ' + Math.floor(Math.ceil(PURPLE_ACTIVATE - elapsedT) / 60) + ':' + (Math.ceil(PURPLE_ACTIVATE - elapsedT) % 60 < 10 ? '0' : '') + (Math.ceil(PURPLE_ACTIVATE - elapsedT) % 60);
+    else pl.textContent = 'ФИОЛЕТОВЫЕ АКТИВНЫ';
+
+    document.getElementById('statusVal').textContent = player.alive ? 'ЖИВ' : 'ПОЙМАН';
+    document.getElementById('statusVal').style.color = player.alive ? '#4ade80' : '#f87171';
+
+    const hsLabel = document.getElementById('headstartLabel');
+    if (headstartLeft > 0 && gameActive) {
+      hsLabel.style.display = 'block';
+      document.getElementById('headstartVal').textContent = Math.ceil(headstartLeft);
+    } else {
+      hsLabel.style.display = 'none';
+    }
+
+    const hideLabel = document.getElementById('hideLabel');
+    if (isHidden) {
+      hideLabel.style.display = 'block';
+      hideLabel.style.color = '#a3e635';
+      document.getElementById('hideVal').textContent = Math.ceil(hideTime);
+    } else if (hideCd > 0) {
+      hideLabel.style.display = 'block';
+      hideLabel.style.color = '#f87171';
+      hideLabel.innerHTML = 'КУЛДАУН: <span id="hideVal">' + Math.ceil(hideCd) + '</span>с';
+    } else {
+      hideLabel.style.display = 'none';
+      hideLabel.innerHTML = 'ПРЯЧУСЬ: <span id="hideVal">20</span>с';
+    }
+
+    const sb = document.getElementById('superBtn');
+    if (sb) {
+      const smain = document.getElementById('superMain');
+      const noUses = !cheats.superInf && superUses >= SUPER_MAX;
+      smain.textContent = (!cheats.superInf && superCd > 0 && !noUses) ? String(Math.ceil(superCd)) : '↑';
+      document.getElementById('superBadge').textContent = cheats.superInf ? '∞' : String(SUPER_MAX - superUses);
+      sb.classList.toggle('cd', !cheats.superInf && (superCd > 0 || superUses >= SUPER_MAX) && superBoost <= 0);
+      sb.classList.toggle('active', superBoost > 0);
+    }
+
+    const stamPct = player.sprintCd > 0 ? 0 : player.stamina * 100;
+    document.getElementById('staminaFill').style.width = stamPct + '%';
+    document.getElementById('staminaFill').style.background = stamPct < 30 ? '#f87171' : '#4ade80';
+
+    const batPct = (battery / FLASH_MAX) * 100;
+    document.getElementById('batteryFill').style.width = batPct + '%';
+    document.getElementById('batteryFill').style.background = batPct < 20 ? '#f87171' : '#60a5fa';
+
+    // Близость ловца → шум + красная виньетка (с 20 метров)
+    let closest = 999;
+    if (gameActive && player.alive && headstartLeft <= 0) {
+      for (let i = 0; i < entities.length; i++) {
+        const e = entities[i];
+        if (!e.isCatcher || !e.alive) continue;
+        const d = Math.hypot(e.x - player.x, e.z - player.z);
+        if (d < closest) closest = d;
+      }
+    }
+    let threat = 0;
+    if (closest < 20) {
+      threat = 1 - (closest / 20);
+      threat = threat * threat;
+    }
+    document.getElementById('vignette').style.opacity = threat * 0.85;
+    document.getElementById('noise').style.opacity = threat * 0.45;
+
+    // мини-карта
+    const mini = document.getElementById('minimap');
+    document.getElementById('minimapWrap').style.display = cheats.map ? 'block' : 'none';
+    document.getElementById('cheatBtn').classList.toggle('map-on', !!cheats.map);
+    if (mini && cheats.map) drawMap(mini, false, true);
+  }
+
+  function endGame(survived, why) {
+    gameActive = false;
+    const msg = document.getElementById('message');
+    const txt = document.getElementById('msgText');
+    if (survived) {
+      txt.innerHTML = 'ТЫ ВЫЖИЛ!<br><span style="font-size:14px;opacity:0.8">' + (why || '5 минут в парке позади.') + '</span>';
+    } else {
+      txt.innerHTML = 'ТЕБЯ ПОЙМАЛИ<br><span style="font-size:14px;opacity:0.8">Ловцы оказались быстрее.</span>';
+    }
+    msg.style.display = 'block';
+  }
+
+  function resetGame() {
+    for (let i = 0; i < entities.length; i++) {
+      scene.remove(entities[i].mesh);
+    }
+    entities = [];
+    spawnEntities();
+
+    player = { x: 0, z: 0, yaw: 0, pitch: 0, stamina: 1, sprintCd: 0, sprinting: false, alive: true };
+    flashlightOn = false;
+    battery = FLASH_MAX;
+    timeLeft = ROUND_TIME;
+    headstartLeft = HEADSTART;
+    superCd = 0;
+    superBoost = 0;
+    superUses = 0;
+    hideTime = HIDE_MAX;
+    hideCd = 0;
+    isHidden = false;
+    hidePressed = false;
+    nearBush = false;
+    nearSpot = null;
+    hiddenSpot = null;
+    arenaHalf = ARENA_START;
+    createFence(ARENA_START);
+    const hb = document.getElementById('hideBtn');
+    if (hb) { hb.style.display = 'none'; hb.classList.remove('active'); }
+    flashLight.intensity = 0;
+    document.getElementById('flashBtn').classList.remove('flash-on');
+    document.getElementById('message').style.display = 'none';
+    gameActive = true;
+    camera.position.set(0, 1.6, 0);
+    camera.rotation.set(0, 0, 0);
+  }
+
+  function animate() {
+    requestAnimationFrame(animate);
+    if (!clock) return;
+    const dt = Math.min(clock.getDelta(), 0.05);
+
+    if (gameActive && player.alive && !cheatOpen) {
+      if (headstartLeft > 0) {
+        headstartLeft -= dt;
+        if (headstartLeft < 0) headstartLeft = 0;
+      }
+      timeLeft -= dt;
+      if (timeLeft <= 0) {
+        timeLeft = 0;
+        endGame(true);
+      } else {
+        updateArenaShrink();
+        updatePlayer(dt);
+        updateEntities(dt);
+        updateFireflies(dt);
+      }
+    }
+    updateUI();
+    if (renderer && scene && camera) {
+      renderer.render(scene, camera);
+    }
+  }
+
+  // ================== START ==================
+  document.getElementById('startBtn').addEventListener('click', function() {
+    if (!threeReady) {
+      document.getElementById('loading').style.display = 'block';
+      document.getElementById('errorBox').textContent = '';
+      // попробуем ещё раз подождать
+      setTimeout(function() {
+        if (checkThree()) {
+          startGame();
+        } else {
+          document.getElementById('loading').style.display = 'none';
+          document.getElementById('errorBox').style.display = 'block';
+          document.getElementById('errorBox').textContent = 'Three.js не загрузился. Нужен интернет. Обнови страницу.';
+        }
+      }, 800);
+      return;
+    }
+    startGame();
+  });
+
+  function startGame() {
+    document.getElementById('startScreen').style.display = 'none';
+    document.getElementById('ui').style.display = 'block';
+    init();
+    gameActive = true;
+  }
+
+  document.getElementById('restartBtn').addEventListener('click', function() {
+    resetGame();
+  });
+
+  // Читы: открыть панель (игра на паузе), переключить чит
+  function refreshCheatUI() {
+    document.querySelectorAll('#cheatBox .crow').forEach(function(r) {
+      const k = r.getAttribute('data-cheat');
+      r.classList.toggle('on', !!cheats[k]);
+      r.querySelector('b').textContent = cheats[k] ? 'ВКЛ' : 'ВЫКЛ';
+    });
+  }
+  document.getElementById('cheatBtn').addEventListener('click', function() {
+    cheatOpen = true;
+    refreshCheatUI();
+    document.getElementById('cheatPanel').style.display = 'flex';
+  });
+  document.getElementById('cheatClose').addEventListener('click', function() {
+    cheatOpen = false;
+    document.getElementById('cheatPanel').style.display = 'none';
+  });
+  document.querySelectorAll('#cheatBox .crow').forEach(function(r) {
+    r.addEventListener('click', function() {
+      const k = r.getAttribute('data-cheat');
+      cheats[k] = !cheats[k];
+      if (k === 'map' && !cheats.map) document.getElementById('fullmapOverlay').style.display = 'none';
+      document.getElementById('cheatBtn').classList.toggle('map-on', !!cheats.map);
+      document.getElementById('minimapWrap').style.display = cheats.map ? 'block' : 'none';
+      refreshCheatUI();
+    });
+  });
+
+  // Мини-карта → полная дневная карта
+  document.getElementById('minimapWrap').addEventListener('click', function() {
+    const overlay = document.getElementById('fullmapOverlay');
+    const full = document.getElementById('fullmap');
+    drawMap(full, true, true); // дневной свет + все точки
+    overlay.style.display = 'flex';
+  });
+  document.getElementById('fullmapClose').addEventListener('click', function() {
+    document.getElementById('fullmapOverlay').style.display = 'none';
+  });
+  document.getElementById('fullmapOverlay').addEventListener('click', function(e) {
+    if (e.target === this) this.style.display = 'none';
+  });
+
+})();
+</script>
+</body>
+</html>
