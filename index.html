@@ -261,17 +261,21 @@
 
 <div id="startScreen">
   <h1>Stickman Night Park</h1>
-  <p>Ты — стикман. 5 минут ночного парка.</p>
-  <p>19 ботов-выживальщиков + 10 ловцов.</p>
-  <p>Скорость у всех одинаковая. Фонарик — 3 минуты.</p>
-  <p style="margin-top:12px;font-size:13px;opacity:0.6">Джойстик слева — ходить<br>Правая зона — смотреть<br>Кнопки — спринт и фонарик</p>
-  <label style="margin-top:14px;display:flex;align-items:center;gap:10px;font-size:15px;cursor:pointer;user-select:none;-webkit-user-select:none">
+  <p>Ночной low-poly парк, раунд <b>5 минут</b>.</p>
+  <p><b>~50</b> зелёных · <b>25</b> ловцов · жёлтые по краю · <b>3</b> фиолетовых</p>
+  <p>Фонарик 3 мин · спринт · прятки в кустах/урнах · сужение арены</p>
+  <p style="margin-top:10px;font-size:13px;opacity:0.65">Джойстик — ходить · правая зона — камера<br>Спринт · фонарь · ЗПМ · супер ↑</p>
+  <label style="margin-top:12px;display:flex;align-items:center;gap:10px;font-size:14px;cursor:pointer;user-select:none;-webkit-user-select:none">
     <input id="maxToggle" type="checkbox" style="width:20px;height:20px;accent-color:#4ade80" />
     <span><b>MAX</b> — густая растительность</span>
   </label>
-  <label style="margin-top:10px;display:flex;align-items:center;gap:10px;font-size:15px;cursor:pointer;user-select:none;-webkit-user-select:none">
+  <label style="margin-top:8px;display:flex;align-items:center;gap:10px;font-size:14px;cursor:pointer;user-select:none;-webkit-user-select:none">
     <input id="catcherToggle" type="checkbox" style="width:20px;height:20px;accent-color:#f87171" />
-    <span><b>За ловца</b> — жди 20с, потом лови</span>
+    <span><b>За ловца</b> — жди 20с, потом охота</span>
+  </label>
+  <label style="margin-top:8px;display:flex;align-items:center;gap:10px;font-size:14px;cursor:pointer;user-select:none;-webkit-user-select:none">
+    <input id="purpleToggle" type="checkbox" style="width:20px;height:20px;accent-color:#a855f7" />
+    <span><b>За фиолетового</b> — старт в середине матча</span>
   </label>
   <button id="startBtn">НАЧАТЬ</button>
   <div id="loading">Загружаю движок...</div>
@@ -342,6 +346,7 @@
   <div id="message">
     <div id="msgText"></div>
     <button id="restartBtn">ЕЩЁ РАЗ</button>
+    <button id="menuBtn" style="margin-top:10px;background:#334155;color:#e2e8f0">В МЕНЮ</button>
   </div>
   
   <div id="joystickZone">
@@ -371,6 +376,7 @@
   const PLAYER_SPEED = 4.2;
   const CATCHER_SPEED_MULT = 1.2;
   let playAsCatcher = false;
+  let playAsPurple = false;
   // стрелки-подсказки ловца: раз в 15с на 6с
   const HUNT_ARROW_INTERVAL = 15;
   const HUNT_ARROW_DURATION = 6;
@@ -1443,6 +1449,23 @@
       g.position.set(cx, 0.05, b);
       g.rotation.y = yaw;
       scene.add(g);
+      // хитбоксы моста: перила + опоры по краям (настил проходим)
+      const cosY = Math.cos(yaw), sinY = Math.sin(yaw);
+      function addBridgeObs(lx, lz, r) {
+        const wx = cx + lx * cosY - lz * sinY;
+        const wz = b + lx * sinY + lz * cosY;
+        obstacles.push({ x: wx, z: wz, r: r });
+      }
+      // перила вдоль длинной оси
+      for (let t = -5; t <= 5; t += 1.2) {
+        addBridgeObs(t, 2.35, 0.35);
+        addBridgeObs(t, -2.35, 0.35);
+      }
+      // торцы моста чуть шире
+      for (let s = -2; s <= 2; s += 1) {
+        addBridgeObs(5.8, s, 0.4);
+        addBridgeObs(-5.8, s, 0.4);
+      }
     });
   }
 
@@ -1581,7 +1604,9 @@
     const far = dist > 55;
     const mid = dist > 28;
 
-    e.mesh.visible = dist < 95;
+    // в укрытии полностью невидим
+    if (e.aiState === 'hide') e.mesh.visible = false;
+    else e.mesh.visible = dist < 95;
 
     if (e.flashOn) {
       const showBeam = inFront && dist < 52;
@@ -1983,19 +2008,24 @@
     hideBtnEl.addEventListener('pointerdown', function(e) {
       e.preventDefault();
       hidePressed = true;
-      if (nearBush && hideCd <= 0 && hideTime > 0) {
+      if (nearBush && nearSpot && hideCd <= 0 && hideTime > 0 && !playAsCatcher && !playAsPurple) {
         isHidden = true;
+        hiddenSpot = nearSpot;
+        player.x = nearSpot.x;
+        player.z = nearSpot.z;
         hideBtnEl.classList.add('active');
       }
     }, { passive: false });
     hideBtnEl.addEventListener('pointerup', function() {
       hidePressed = false;
       isHidden = false;
+      hiddenSpot = null;
       hideBtnEl.classList.remove('active');
     });
     hideBtnEl.addEventListener('pointerleave', function() {
       hidePressed = false;
       isHidden = false;
+      hiddenSpot = null;
       hideBtnEl.classList.remove('active');
     });
 
@@ -2012,8 +2042,11 @@
       }
       if (e.code === 'KeyC' || e.code === 'KeyH') {
         hidePressed = true;
-        if (nearBush && hideCd <= 0 && hideTime > 0) {
+        if (nearBush && nearSpot && hideCd <= 0 && hideTime > 0 && !playAsCatcher && !playAsPurple) {
           isHidden = true;
+          hiddenSpot = nearSpot;
+          player.x = nearSpot.x;
+          player.z = nearSpot.z;
           hideBtnEl.classList.add('active');
         }
       }
@@ -2024,6 +2057,7 @@
       if (e.code === 'KeyC' || e.code === 'KeyH') {
         hidePressed = false;
         isHidden = false;
+        hiddenSpot = null;
         document.getElementById('hideBtn').classList.remove('active');
       }
     });
@@ -2100,6 +2134,8 @@
   // Суперспособность: мгновенный телепорт вперёд и ускорение ×3
   function useSuper() {
     if (!gameActive || !player.alive) return;
+    // супер только у зелёного
+    if (playAsCatcher || playAsPurple) return;
     if (!cheats.superInf && (superCd > 0 || superUses >= SUPER_MAX)) return;
     const sinY = Math.sin(player.yaw);
     const cosY = Math.cos(player.yaw);
@@ -2236,12 +2272,13 @@
     const len = Math.hypot(mx, mz);
     if (len > 0) { mx /= len; mz /= len; }
 
-    let speed = PLAYER_SPEED * (playAsCatcher ? CATCHER_SPEED_MULT : 1);
+    let speed = PLAYER_SPEED * (playAsCatcher ? CATCHER_SPEED_MULT : (playAsPurple ? PURPLE_SPEED_MULT : 1));
     player.sprinting = false;
+    if (isHidden) { mx = 0; mz = 0; moving = false; } // в укрытии не ходим
     if (inWater(player.x, player.z)) speed *= 0.55;
-    if (!playAsCatcher && superBoost > 0) speed *= SUPER_MULT;
-    const sprintTime = playAsCatcher ? CATCHER_SPRINT_TIME : PLAYER_SPRINT_TIME;
-    const sprintCdMax = playAsCatcher ? CATCHER_SPRINT_CD * 0.5 : MY_SPRINT_CD; // ловцу чуть быстрее откат, чем ботам
+    if (!playAsCatcher && !playAsPurple && superBoost > 0) speed *= SUPER_MULT;
+    const sprintTime = playAsCatcher ? CATCHER_SPRINT_TIME : (playAsPurple ? PURPLE_SPRINT_TIME : PLAYER_SPRINT_TIME);
+    const sprintCdMax = playAsCatcher ? CATCHER_SPRINT_CD * 0.5 : (playAsPurple ? PURPLE_SPRINT_CD : MY_SPRINT_CD);
     if (sprintPressed && superBoost <= 0 && player.stamina > 0 && player.sprintCd <= 0 && moving) {
       speed *= SPRINT_MULT;
       player.sprinting = true;
@@ -2305,6 +2342,23 @@
         if (o.alive && !o.isCatcher && !o.isPurple) greensLeft++;
       }
       if (greensLeft === 0) endGame(true, 'Все выживальщики пойманы!');
+    } else if (playAsPurple) {
+      isHidden = false;
+      if (hideBtn) hideBtn.style.display = 'none';
+      // фиолетовый ловит ловцов
+      for (let i = 0; i < entities.length; i++) {
+        const o = entities[i];
+        if (!o.alive || !o.isCatcher) continue;
+        if (Math.hypot(o.x - player.x, o.z - player.z) < PURPLE_CATCH_DIST) {
+          o.alive = false;
+          o.mesh.visible = false;
+        }
+      }
+      let catchersLeft = 0;
+      for (let i = 0; i < entities.length; i++) {
+        if (entities[i].alive && entities[i].isCatcher) catchersLeft++;
+      }
+      if (catchersLeft === 0) endGame(true, 'Все ловцы уничтожены!');
     } else {
       if (nearBush && hideCd <= 0 && hideTime > 0) {
         hideBtn.style.display = 'flex';
@@ -2312,27 +2366,37 @@
         hideBtn.style.display = 'none';
       }
       if (isHidden) {
-        if (nearBush && hideTime > 0 && (!hiddenSpot || nearSpot === hiddenSpot) && (hidePressed || hideBtn.classList.contains('active'))) {
+        // держим в центре укрытия
+        if (hiddenSpot) {
+          player.x = hiddenSpot.x;
+          player.z = hiddenSpot.z;
+        }
+        if (hideTime > 0 && (hidePressed || hideBtn.classList.contains('active'))) {
           hideTime -= dt;
           if (hideTime <= 0) {
             hideTime = 0;
             isHidden = false;
+            hiddenSpot = null;
             hideCd = HIDE_CD;
             hideBtn.classList.remove('active');
             hideBtn.style.display = 'none';
           }
         } else {
           isHidden = false;
+          hiddenSpot = null;
           hideBtn.classList.remove('active');
         }
-      } else if (hidePressed && nearBush && hideCd <= 0 && hideTime > 0) {
+      } else if (hidePressed && nearBush && hideCd <= 0 && hideTime > 0 && nearSpot) {
         isHidden = true;
+        hiddenSpot = nearSpot;
+        player.x = nearSpot.x;
+        player.z = nearSpot.z;
         hideBtn.classList.add('active');
       }
       if (!isHidden && hideTime < HIDE_MAX && hideCd <= 0) {
         hideTime = Math.min(HIDE_MAX, hideTime + dt * 0.4);
       }
-      if (isHidden) { if (!hiddenSpot) hiddenSpot = nearSpot; } else { hiddenSpot = null; }
+      if (!isHidden) hiddenSpot = null;
     }
 
     camera.position.set(player.x, 1.6 + groundY(player.x, player.z), player.z);
@@ -2343,11 +2407,14 @@
     // Фонарь чуть вниз, чтобы лучше светил дорогу перед ногами
     if (flashLight) {
       flashLight.target.position.set(0, -0.35, -1);
-      flashLight.intensity = flashlightOn ? 40 : 0; // ярче и дальше
+      // у фиолетового слабый фонарь и «плохое зрение»
+      if (playAsPurple) flashLight.intensity = flashlightOn ? 14 : 0;
+      else flashLight.intensity = flashlightOn ? 40 : 0;
     }
     if (scene && scene.fog) {
-      // без фонарика — плотный туман вокруг игрока, с фонариком — видно далеко
-      const fogTarget = cheats.night ? 0.01 : (flashlightOn ? 0.02 : 0.1);
+      // без фонарика — плотный туман; у фиолета туман гуще даже с фонарём
+      let fogTarget = cheats.night ? 0.01 : (flashlightOn ? 0.02 : 0.1);
+      if (playAsPurple && !cheats.night) fogTarget = flashlightOn ? 0.055 : 0.14;
       scene.fog.density += (fogTarget - scene.fog.density) * Math.min(1, dt * 5);
       if (ambientRef) {
         ambientRef.intensity += ((cheats.night ? 0.9 : 0.07) - ambientRef.intensity) * Math.min(1, dt * 5);
@@ -2411,10 +2478,15 @@
       e.sprinting = false;
       if (inWater(e.x, e.z)) speed *= 0.55; // вода замедляет
 
-      // зрение: с фонарём нормальное, без — хреновое
-      const visionRange = e.flashOn
-        ? (e.isCatcher || e.isBorder ? CATCHER_VISION : CATCHER_VISION * 0.85)
-        : (e.isCatcher || e.isBorder ? CATCHER_VISION * 0.32 : CATCHER_VISION * 0.25);
+      // зрение: с фонарём нормальное, без — хреновое; фиолетовые видят плохо всегда
+      let visionRange;
+      if (e.isPurple) {
+        visionRange = e.flashOn ? CATCHER_VISION * 0.28 : CATCHER_VISION * 0.1;
+      } else if (e.flashOn) {
+        visionRange = (e.isCatcher || e.isBorder) ? CATCHER_VISION : CATCHER_VISION * 0.85;
+      } else {
+        visionRange = (e.isCatcher || e.isBorder) ? CATCHER_VISION * 0.32 : CATCHER_VISION * 0.25;
+      }
 
       // Во время форы ловцы стоят на месте
       if ((e.isCatcher && !catchersActive) || (e.isPurple && !purplesActive)) {
@@ -2447,7 +2519,7 @@
           return distToEdge(x, z) < edgeMargin;
         }
         let prey = null, preyD = 999;
-        if (player.alive && !isHidden && !playAsCatcher && isNearEdge(px, pz)) {
+        if (player.alive && !isHidden && !playAsCatcher && !playAsPurple && isNearEdge(px, pz)) {
           const d = Math.hypot(e.x - px, e.z - pz);
           if (d < visionRange * 0.7 && d < preyD) { preyD = d; prey = { x: px, z: pz, isP: true }; }
         }
@@ -2506,7 +2578,7 @@
         updateBotVisualLOD(e);
         // ловят как обычные ловцы
         if (catchersActive) {
-          if (!playAsCatcher && player.alive && !isHidden && !cheats.god && Math.hypot(e.x - px, e.z - pz) < CATCH_DIST) {
+          if (!playAsCatcher && !playAsPurple && player.alive && !isHidden && !cheats.god && Math.hypot(e.x - px, e.z - pz) < CATCH_DIST) {
             player.alive = false;
             endGame(false);
           }
@@ -2524,22 +2596,27 @@
       }
 
       let pn = null, pdist = 999;
-      if (e.isCatcher && !e.isBorder && purplesActive) {
+      if (e.isCatcher && !e.isBorder && (purplesActive || playAsPurple)) {
         for (let j = 0; j < entities.length; j++) {
           const o = entities[j];
           if (!o.isPurple || !o.alive) continue;
           const d = Math.hypot(e.x - o.x, e.z - o.z);
           if (d < pdist) { pdist = d; pn = o; }
         }
+        // игрок-фиолет — красные тоже шарахаются
+        if (playAsPurple && player.alive) {
+          const d = Math.hypot(e.x - px, e.z - pz);
+          if (d < pdist) { pdist = d; pn = { x: px, z: pz }; }
+        }
       }
-      if (pn && pdist < 16) {
+      if (pn && pdist < (playAsPurple ? 22 : 16)) {
         // фиолетовые рядом — ловец убегает от них и забывает про цель
         e.targetRef = null;
         e.huntKey = null;
         e.chasingPlayer = false;
         const pv = steerAvoid(e, e.x - pn.x, e.z - pn.z);
         const pl = Math.hypot(pv[0], pv[1]) || 1;
-        if (pdist < 12 && e.stamina > 0 && e.sprintCd <= 0) {
+        if (pdist < 14 && e.stamina > 0 && e.sprintCd <= 0) {
           speed *= SPRINT_MULT;
           e.sprinting = true;
           e.stamina -= dt / CATCHER_SPRINT_TIME;
@@ -2561,7 +2638,7 @@
           return c >= 2 ? 12 * (c - 1) : 0;
         };
         let nearestDist = 999;
-        if (player.alive && !isHidden && !playAsCatcher) {
+        if (player.alive && !isHidden && !playAsCatcher && !playAsPurple) {
           const d = Math.hypot(e.x - px, e.z - pz);
           const sc = d + crowd('P');
           if (d < visionRange && sc < bestScore) { bestScore = sc; nearestDist = d; nearest = { x: px, z: pz, p: true, key: 'P' }; }
@@ -2665,13 +2742,14 @@
           e.z += (wz / wd) * speed * 0.85 * dt;
         }
       } else if (e.isPurple) {
-        // ===== ФИОЛЕТОВЫЕ: охотятся на ловцов, боятся зелёных и игрока =====
+        // ===== ФИОЛЕТОВЫЕ: охотятся на ловцов, боятся зелёных; зрение плохое =====
         let tgt = null, td2 = 999;
+        const purpleSee = e.flashOn ? 36 : 16;
         for (let j = 0; j < entities.length; j++) {
           const o = entities[j];
           if (!o.isCatcher || !o.alive) continue;
           const d = Math.hypot(e.x - o.x, e.z - o.z);
-          if (d < td2 && d < 140) { td2 = d; tgt = o; }
+          if (d < td2 && d < purpleSee) { td2 = d; tgt = o; }
         }
         let rx = 0, rz = 0, nearFear = 999;
         const fear = (fx0, fz0) => {
@@ -2684,17 +2762,17 @@
           }
         };
         // фиолетовые боятся зелёных; игрока-ловца не боятся, а охотятся
-        if (player.alive && !playAsCatcher) fear(px, pz);
+        if (player.alive && !playAsCatcher && !playAsPurple) fear(px, pz);
         for (let j = 0; j < entities.length; j++) {
           const o = entities[j];
           if (o.isCatcher || o.isPurple || !o.alive) continue;
           fear(o.x, o.z);
         }
         let dx = 0, dz = 0;
-        // в режиме ловца игрок — тоже добыча фиолетовых
+        // в режиме ловца игрок — добыча фиолетовых; в режиме фиолета — союзник
         if (playAsCatcher && player.alive) {
           const d = Math.hypot(e.x - px, e.z - pz);
-          if (d < td2 && d < 140) { td2 = d; tgt = { x: px, z: pz }; }
+          if (d < td2 && d < purpleSee) { td2 = d; tgt = { x: px, z: pz }; }
         }
         if (tgt) {
           dx = (tgt.x - e.x) / td2;
@@ -2743,15 +2821,17 @@
             threatCount++;
           }
         }
-        // игрок-ловец тоже угроза для зелёных
+        // игрок-ловец — сильная угроза: зелёные активно избегают
         if (playAsCatcher && player.alive && catchersActive) {
           const d = Math.hypot(e.x - player.x, e.z - player.z);
           if (d < nearestDist) { nearestDist = d; nearestCatcher = { x: player.x, z: player.z }; }
-          if (d < 22) {
-            threatX += (e.x - player.x) / (d || 1);
-            threatZ += (e.z - player.z) / (d || 1);
-            threatCount++;
+          if (d < 38) {
+            const w = d < 12 ? 2.2 : 1.3;
+            threatX += (e.x - player.x) / (d || 1) * w;
+            threatZ += (e.z - player.z) / (d || 1) * w;
+            threatCount += w;
           }
+          if (d < 10) hunted = true;
         }
 
         // состояние: hide / flee / wander
@@ -2759,7 +2839,9 @@
         if (!e.hideTimer) e.hideTimer = 0;
         if (!e.bushTarget) e.bushTarget = null;
 
-        const thr = e.strat === 'ambush' ? 32 : (e.strat === 'decoy' ? 11 : 18);
+        // от игрока-ловца бегут раньше и дальше
+        let thr = e.strat === 'ambush' ? 32 : (e.strat === 'decoy' ? 11 : 18);
+        if (playAsCatcher) thr = Math.max(thr, 34);
         if (nearestCatcher && nearestDist < thr) {
           // угроза — бежим или в куст
           if (e.aiState !== 'hide' && nearestDist < (e.strat === 'ambush' ? 30 : 14) && hideSpots.length > 0) {
@@ -2807,10 +2889,11 @@
               e.aiState = 'hide';
               e.hideTimer = 6 + Math.random() * 10 + (e.strat === 'ambush' ? 6 : 0);
               e.hideExtra = 0;
-              if (e.bushTarget.type === 'bush') {
-                e.x = e.bushTarget.x + (Math.random() - 0.5) * 0.8;
-                e.z = e.bushTarget.z + (Math.random() - 0.5) * 0.8;
-              }
+              // телепорт в центр укрытия + невидим
+              e.x = e.bushTarget.x;
+              e.z = e.bushTarget.z;
+              e.mesh.visible = false;
+              if (e.flashOn) setBotFlash(e, false);
             }
           } else {
             if (hunted && e.stamina > 0 && e.sprintCd <= 0) {
@@ -2827,16 +2910,17 @@
           }
         } else if (e.aiState === 'hide') {
           e.hideTimer -= dt;
-          // стоим в кусте, чуть шевелимся
-          e.x += (Math.random() - 0.5) * 0.3 * dt;
-          e.z += (Math.random() - 0.5) * 0.3 * dt;
+          // стоим ровно в центре, невидимы
+          if (e.bushTarget) { e.x = e.bushTarget.x; e.z = e.bushTarget.z; }
+          e.mesh.visible = false;
           if (e.hideTimer <= 0 && nearestCatcher && nearestDist < 10 && (e.hideExtra || 0) < 12) {
-            e.hideTimer = 0.5; // ловец рядом — пересиживаем
+            e.hideTimer = 0.5;
             e.hideExtra = (e.hideExtra || 0) + 0.5;
           }
           if (e.hideTimer <= 0) {
             e.aiState = 'flee';
             e.bushTarget = null;
+            e.mesh.visible = true;
           }
         } else if (e.aiState === 'flee' && nearestCatcher) {
           // супер 1 раз за игру: телепорт + буст, если ловец очень близко
@@ -3011,12 +3095,13 @@
         }
         const anyBotCatcher = entities.some(function(o) { return o.isCatcher && o.alive; });
         if (!anyBotCatcher && !(playAsCatcher && player.alive)) {
-          if (!playAsCatcher) endGame(true, 'Фиолетовые переловили всех ловцов!');
+          if (playAsPurple) endGame(true, 'Все ловцы уничтожены!');
+          else if (!playAsCatcher) endGame(true, 'Фиолетовые переловили всех ловцов!');
         }
       }
 
       if (e.isCatcher && catchersActive) {
-        if (!playAsCatcher && player.alive && !isHidden && !cheats.god && Math.hypot(e.x - px, e.z - pz) < CATCH_DIST) {
+        if (!playAsCatcher && !playAsPurple && player.alive && !isHidden && !cheats.god && Math.hypot(e.x - px, e.z - pz) < CATCH_DIST) {
           player.alive = false;
           endGame(false);
         }
@@ -3187,7 +3272,10 @@
     else if (elapsedT < PURPLE_ACTIVATE) pl.textContent = 'ФИОЛЕТОВЫЕ ЧЕРЕЗ ' + Math.floor(Math.ceil(PURPLE_ACTIVATE - elapsedT) / 60) + ':' + (Math.ceil(PURPLE_ACTIVATE - elapsedT) % 60 < 10 ? '0' : '') + (Math.ceil(PURPLE_ACTIVATE - elapsedT) % 60);
     else pl.textContent = 'ФИОЛЕТОВЫЕ АКТИВНЫ';
 
-    if (playAsCatcher) {
+    if (playAsPurple) {
+      document.getElementById('statusVal').textContent = player.alive ? 'ФИОЛЕТ.' : 'МЁРТВ';
+      document.getElementById('statusVal').style.color = player.alive ? '#c084fc' : '#aaa';
+    } else if (playAsCatcher) {
       document.getElementById('statusVal').textContent = player.alive ? 'ЛОВЕЦ' : 'ПОЙМАН';
       document.getElementById('statusVal').style.color = player.alive ? '#f87171' : '#aaa';
     } else {
@@ -3220,12 +3308,18 @@
 
     const sb = document.getElementById('superBtn');
     if (sb) {
-      const smain = document.getElementById('superMain');
-      const noUses = !cheats.superInf && superUses >= SUPER_MAX;
-      smain.textContent = (!cheats.superInf && superCd > 0 && !noUses) ? String(Math.ceil(superCd)) : '↑';
-      document.getElementById('superBadge').textContent = cheats.superInf ? '∞' : String(SUPER_MAX - superUses);
-      sb.classList.toggle('cd', !cheats.superInf && (superCd > 0 || superUses >= SUPER_MAX) && superBoost <= 0);
-      sb.classList.toggle('active', superBoost > 0);
+      // супер только зелёному
+      if (playAsCatcher || playAsPurple) {
+        sb.style.display = 'none';
+      } else {
+        sb.style.display = '';
+        const smain = document.getElementById('superMain');
+        const noUses = !cheats.superInf && superUses >= SUPER_MAX;
+        smain.textContent = (!cheats.superInf && superCd > 0 && !noUses) ? String(Math.ceil(superCd)) : '↑';
+        document.getElementById('superBadge').textContent = cheats.superInf ? '∞' : String(SUPER_MAX - superUses);
+        sb.classList.toggle('cd', !cheats.superInf && (superCd > 0 || superUses >= SUPER_MAX) && superBoost <= 0);
+        sb.classList.toggle('active', superBoost > 0);
+      }
     }
 
     const stamPct = player.sprintCd > 0 ? 0 : player.stamina * 100;
@@ -3244,7 +3338,9 @@
         const e = entities[i];
         if (!e.alive) continue;
         const d = Math.hypot(e.x - player.x, e.z - player.z);
-        if (playAsCatcher) {
+        if (playAsPurple) {
+          if (e.isCatcher && d < huntClosest) huntClosest = d;
+        } else if (playAsCatcher) {
           if (e.isPurple && d < closest) closest = d;
           if (!e.isCatcher && !e.isPurple && e.aiState !== 'hide' && d < huntClosest) huntClosest = d;
         } else {
@@ -3257,8 +3353,8 @@
       threat = 1 - (closest / THREAT_RANGE);
       threat = Math.min(1, threat * threat * THREAT_GAIN);
     }
-    // у ловца зелёная виньетка к ближайшей жертве (сильнее угрозы фиолетовых)
-    if (playAsCatcher && huntClosest < 28) {
+    // ловец: зелёная виньетка к жертве; фиолет: зелёная к ловцам
+    if ((playAsCatcher || playAsPurple) && huntClosest < 28) {
       let hunt = 1 - (huntClosest / 28);
       hunt = Math.min(1, hunt * hunt * 1.4);
       vig.classList.add('hunt');
@@ -3282,9 +3378,17 @@
     clearHuntArrows();
     huntArrowCd = 0;
     huntArrowLeft = 0;
+    isHidden = false;
+    hiddenSpot = null;
     const msg = document.getElementById('message');
     const txt = document.getElementById('msgText');
-    if (playAsCatcher) {
+    if (playAsPurple) {
+      if (survived) {
+        txt.innerHTML = 'ФИОЛЕТОВЫЙ ПОБЕДИЛ!<br><span style="font-size:14px;opacity:0.8">' + (why || 'Ловцы уничтожены.') + '</span>';
+      } else {
+        txt.innerHTML = 'ФИОЛЕТОВЫЙ ПРОИГРАЛ<br><span style="font-size:14px;opacity:0.8">' + (why || 'Время вышло.') + '</span>';
+      }
+    } else if (playAsCatcher) {
       if (survived) {
         txt.innerHTML = 'ЛОВЕЦ ПОБЕДИЛ!<br><span style="font-size:14px;opacity:0.8">' + (why || 'Все выживальщики пойманы.') + '</span>';
       } else {
@@ -3296,6 +3400,67 @@
       txt.innerHTML = 'ТЕБЯ ПОЙМАЛИ<br><span style="font-size:14px;opacity:0.8">' + (why || 'Ловцы оказались быстрее.') + '</span>';
     }
     msg.style.display = 'block';
+  }
+
+  function randomArenaPos() {
+    const lim = arenaHalf - 4;
+    for (let t = 0; t < 30; t++) {
+      const x = (Math.random() * 2 - 1) * lim;
+      const z = (Math.random() * 2 - 1) * lim;
+      if (!inWater(x, z, 2)) return [x, z];
+    }
+    return [(Math.random() - 0.5) * lim, (Math.random() - 0.5) * lim];
+  }
+
+  // Режим «за фиолетового»: матч уже идёт
+  function applyPurpleMidgame() {
+    headstartLeft = 0;
+    const elapsed = 175 + Math.random() * 55; // ~3–4 мин прошло
+    timeLeft = Math.max(75, ROUND_TIME - elapsed);
+    // арена уже сужена, но не до минимума
+    const t = Math.min(1, (elapsed - HEADSTART) / Math.max(1, ROUND_TIME - HEADSTART));
+    const ease = 1 - Math.pow(1 - t, 2.4);
+    arenaHalf = ARENA_START + (ARENA_MIN - ARENA_START) * (ease * 0.75 + 0.1);
+    updateZoneWalls(arenaHalf);
+    lastFenceRebuild = arenaHalf;
+
+    // рандомно поймали часть зелёных
+    const greens = [];
+    for (let i = 0; i < entities.length; i++) {
+      const e = entities[i];
+      if (e.alive && !e.isCatcher && !e.isPurple) greens.push(e);
+    }
+    const killN = Math.min(greens.length - 5, 10 + Math.floor(Math.random() * 20));
+    for (let i = 0; i < killN; i++) {
+      const idx = (Math.random() * greens.length) | 0;
+      const g = greens.splice(idx, 1)[0];
+      if (!g) break;
+      g.alive = false;
+      g.mesh.visible = false;
+    }
+
+    // все живые разбросаны
+    for (let i = 0; i < entities.length; i++) {
+      const e = entities[i];
+      if (!e.alive) continue;
+      const p = randomArenaPos();
+      e.x = p[0]; e.z = p[1];
+      e.mesh.position.set(e.x, groundY(e.x, e.z), e.z);
+      e.aiState = 'wander';
+      e.bushTarget = null;
+      e.mesh.visible = true;
+      if (e.flashBat != null) e.flashBat = FLASH_MAX * (0.1 + Math.random() * 0.85);
+      if (e.flashOn) setBotFlash(e, Math.random() < 0.35);
+    }
+    const pp = randomArenaPos();
+    player.x = pp[0];
+    player.z = pp[1];
+    player.yaw = Math.random() * Math.PI * 2;
+    battery = FLASH_MAX * (0.2 + Math.random() * 0.7);
+    flashlightOn = Math.random() < 0.4;
+    if (flashLight) flashLight.intensity = flashlightOn ? 40 : 0;
+    const fb = document.getElementById('flashBtn');
+    if (fb) fb.classList.toggle('flash-on', flashlightOn);
   }
 
   function resetGame() {
@@ -3314,6 +3479,7 @@
     battery = FLASH_MAX;
     timeLeft = ROUND_TIME;
     headstartLeft = HEADSTART;
+    if (playAsPurple) applyPurpleMidgame();
     superCd = 0;
     superBoost = 0;
     superUses = 0;
@@ -3357,7 +3523,8 @@
       timeLeft -= dt;
       if (timeLeft <= 0) {
         timeLeft = 0;
-        if (playAsCatcher) endGame(false, 'Время вышло — выживальщики сбежали!');
+        if (playAsPurple) endGame(false, 'Время вышло — ловцы устояли!');
+        else if (playAsCatcher) endGame(false, 'Время вышло — выживальщики сбежали!');
         else endGame(true);
       } else {
         updateArenaShrink();
@@ -3419,15 +3586,32 @@
     const mt = document.getElementById('maxToggle');
     maxMode = !!(mt && mt.checked);
     const ct = document.getElementById('catcherToggle');
-    playAsCatcher = !!(ct && ct.checked);
+    const pt = document.getElementById('purpleToggle');
+    playAsPurple = !!(pt && pt.checked);
+    playAsCatcher = !playAsPurple && !!(ct && ct.checked);
     document.getElementById('startScreen').style.display = 'none';
     document.getElementById('ui').style.display = 'block';
     init();
+    if (playAsPurple) applyPurpleMidgame();
     gameActive = true;
   }
 
   document.getElementById('restartBtn').addEventListener('click', function() {
     resetGame();
+  });
+  document.getElementById('menuBtn').addEventListener('click', function() {
+    document.getElementById('message').style.display = 'none';
+    document.getElementById('ui').style.display = 'none';
+    document.getElementById('startScreen').style.display = 'flex';
+    gameActive = false;
+    clearHuntArrows();
+  });
+  // взаимоисключение режимов
+  document.getElementById('catcherToggle').addEventListener('change', function() {
+    if (this.checked) document.getElementById('purpleToggle').checked = false;
+  });
+  document.getElementById('purpleToggle').addEventListener('change', function() {
+    if (this.checked) document.getElementById('catcherToggle').checked = false;
   });
 
   // Читы: открыть панель (игра на паузе), переключить чит
