@@ -415,8 +415,10 @@
   let hidePressed = false;
   let arenaHalf = ARENA_START;
   let fenceGroup = null;
+  let zoneWalls = null; // RGB-стена по реальному хитбоксу
   let lastFenceRebuild = -1;
   let flashLight;
+  let zoneHue = 0;
   let keys = {};
   let joy = { x: 0, y: 0, active: false };
   let look = { lastX: 0, lastY: 0, active: false };
@@ -923,7 +925,58 @@
     fenceGroup.add(postsIM);
     scene.add(fenceGroup);
 
-    // сплошные хитбоксы стен забора
+    // RGB-стена ровно по хитбоксу (чтобы было видно, где нельзя пройти)
+    if (zoneWalls) {
+      scene.remove(zoneWalls);
+      zoneWalls.traverse(function(ch) {
+        if (ch.geometry) ch.geometry.dispose();
+        if (ch.material) {
+          if (Array.isArray(ch.material)) ch.material.forEach(function(m) { m.dispose(); });
+          else ch.material.dispose();
+        }
+      });
+      zoneWalls = null;
+    }
+    zoneWalls = new THREE.Group();
+    const wallH = 2.6;
+    const wallT = 0.18;
+    const wallMat = new THREE.MeshBasicMaterial({
+      color: 0xff0044,
+      transparent: true,
+      opacity: 0.0,
+      side: THREE.DoubleSide,
+      depthWrite: false
+    });
+    // 4 стены: юг/север/запад/восток — центр на half
+    const south = new THREE.Mesh(new THREE.BoxGeometry(half * 2 + wallT, wallH, wallT), wallMat);
+    south.position.set(0, wallH * 0.5, -half);
+    zoneWalls.add(south);
+    const north = new THREE.Mesh(new THREE.BoxGeometry(half * 2 + wallT, wallH, wallT), wallMat.clone());
+    north.position.set(0, wallH * 0.5, half);
+    zoneWalls.add(north);
+    const west = new THREE.Mesh(new THREE.BoxGeometry(wallT, wallH, half * 2 + wallT), wallMat.clone());
+    west.position.set(-half, wallH * 0.5, 0);
+    zoneWalls.add(west);
+    const east = new THREE.Mesh(new THREE.BoxGeometry(wallT, wallH, half * 2 + wallT), wallMat.clone());
+    east.position.set(half, wallH * 0.5, 0);
+    zoneWalls.add(east);
+    // верхняя кромка-линия ярче
+    const edgeMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.7 });
+    edgeMat.userData = { isEdge: true };
+    [[0, -half], [0, half], [-half, 0], [half, 0]].forEach(function(p, idx) {
+      const len = (idx < 2) ? half * 2 : half * 2;
+      const em = edgeMat.clone();
+      em.userData = { isEdge: true };
+      const edge = new THREE.Mesh(
+        new THREE.BoxGeometry(idx < 2 ? len : wallT * 1.5, 0.08, idx < 2 ? wallT * 1.5 : len),
+        em
+      );
+      edge.position.set(p[0], wallH + 0.02, p[1]);
+      zoneWalls.add(edge);
+    });
+    scene.add(zoneWalls);
+
+    // сплошные хитбоксы стен забора — ровно на half (как RGB-стена)
     const stepH = 1.6;
     for (let x = -half; x <= half; x += stepH) {
       obstacles.push({ x: x, z: -half, r: 0.95, isFence: true });
@@ -1212,6 +1265,245 @@
     return group;
   }
 
+  // Фонарь бота: узкий луч вниз/вперёд как у игрока
+  function attachBotFlash(e, strong) {
+    e.flashStrong = !!strong;
+    e.mesh.frustumCulled = true;
+
+    const bulb = new THREE.Mesh(
+      new THREE.SphereGeometry(0.08, 6, 5),
+      new THREE.MeshBasicMaterial({ color: 0x1a1a1a })
+    );
+    bulb.position.set(0.18, 1.42, 0.05);
+    bulb.visible = false;
+    bulb.frustumCulled = true;
+    e.mesh.add(bulb);
+    e.flashBulb = bulb;
+
+    // 3 слоя: ядро / основной луч / мягкая дымка — более реалистичный фонарь
+    const beamLen = strong ? 18 : 10;
+    const pitchDown = 16 * Math.PI / 180; // ровно 16° ВНИЗ
+    function makeBeamLayer(rad, len, color, opacity, pitch) {
+      const geo = new THREE.ConeGeometry(rad, len, 12, 1, true);
+      geo.translate(0, -len * 0.5, 0);
+      geo.rotateX(-Math.PI / 2);
+      const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
+        color: color,
+        transparent: true,
+        opacity: opacity,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending
+      }));
+      mesh.position.set(0, 1.42, 0.05);
+      mesh.rotation.x = pitch; // + = вниз (после orient на -Z)
+      mesh.visible = false;
+      mesh.frustumCulled = true;
+      e.mesh.add(mesh);
+      return mesh;
+    }
+    const beamRad = strong ? 1.05 : 0.7;
+    e.flashBeam = makeBeamLayer(beamRad, beamLen, 0xffe8b0, strong ? 0.14 : 0.09, pitchDown);
+    e.flashCore = makeBeamLayer(beamRad * 0.32, beamLen * 0.88, 0xfffaf0, strong ? 0.26 : 0.16, pitchDown);
+    e.flashHaze = makeBeamLayer(beamRad * 1.55, beamLen * 0.75, 0xffd090, strong ? 0.07 : 0.04, pitchDown);
+
+    let light;
+    if (strong) {
+      light = new THREE.SpotLight(0xfff0d0, 0, 36, Math.PI / 7.5, 0.4, 0.85);
+      light.position.set(0, 1.42, 0);
+      const tgt = new THREE.Object3D();
+      // цель: вперёд и вниз под 16°
+      const td = 10;
+      tgt.position.set(0, -Math.sin(pitchDown) * td, -Math.cos(pitchDown) * td);
+      e.mesh.add(tgt);
+      e.mesh.add(light);
+      light.target = tgt;
+    } else {
+      light = new THREE.PointLight(0xffe8c0, 0, 5, 2);
+      light.position.set(0.15, 1.4, 0.1);
+      e.mesh.add(light);
+    }
+    e.flashLight = light;
+    e.flashOn = false;
+    e.flashBat = FLASH_MAX * (0.85 + Math.random() * 0.15);
+    e.flashTimer = 0.5 + Math.random() * 2.5;
+    e.visYaw = 0;
+  }
+
+  function setBotFlash(e, on) {
+    if (!e.flashBulb && !e.flashBeam) return;
+    if (on && e.flashBat <= 0) on = false;
+    e.flashOn = on;
+    if (e.flashBulb) {
+      e.flashBulb.visible = on;
+      e.flashBulb.material.color.setHex(on ? 0xfff6c8 : 0x1a1a1a);
+    }
+    if (e.flashBeam) e.flashBeam.visible = on;
+    if (e.flashCore) e.flashCore.visible = on;
+    if (e.flashHaze) e.flashHaze.visible = on;
+    if (e.flashLight) e.flashLight.intensity = 0;
+  }
+
+  function applySmoothYaw(e, dt) {
+    if (e.visYaw == null) e.visYaw = e.yaw || 0;
+    let dy = (e.yaw || 0) - e.visYaw;
+    while (dy > Math.PI) dy -= Math.PI * 2;
+    while (dy < -Math.PI) dy += Math.PI * 2;
+    e.visYaw += dy * Math.min(1, 5.5 * dt);
+    e.mesh.rotation.y = e.visYaw;
+  }
+
+  function updateBotVisualLOD(e) {
+    if (!e.mesh || !e.alive) {
+      if (e.mesh) e.mesh.visible = false;
+      return;
+    }
+    const dx = e.x - player.x;
+    const dz = e.z - player.z;
+    const dist = Math.hypot(dx, dz);
+    const forwardX = -Math.sin(player.yaw);
+    const forwardZ = -Math.cos(player.yaw);
+    const toLen = dist || 1;
+    const dot = (dx / toLen) * forwardX + (dz / toLen) * forwardZ;
+    const inFront = dot > -0.2 || dist < 12;
+    const far = dist > 55;
+    const mid = dist > 28;
+
+    e.mesh.visible = dist < 95;
+
+    if (e.flashOn) {
+      const showBeam = inFront && dist < 52;
+      if (e.flashBeam) e.flashBeam.visible = showBeam;
+      if (e.flashCore) e.flashCore.visible = showBeam && !far;
+      if (e.flashHaze) e.flashHaze.visible = showBeam && !mid;
+      if (e.flashBulb) e.flashBulb.visible = inFront && dist < 70;
+      if (showBeam && e.flashBeam) {
+        const fade = mid ? 0.5 : 1;
+        e.flashBeam.material.opacity = (e.flashStrong ? 0.14 : 0.09) * fade;
+        if (e.flashCore && e.flashCore.visible) {
+          e.flashCore.material.opacity = (e.flashStrong ? 0.26 : 0.16) * fade;
+        }
+        if (e.flashHaze && e.flashHaze.visible) {
+          e.flashHaze.material.opacity = (e.flashStrong ? 0.07 : 0.04) * fade;
+        }
+      }
+    } else {
+      if (e.flashBeam) e.flashBeam.visible = false;
+      if (e.flashCore) e.flashCore.visible = false;
+      if (e.flashHaze) e.flashHaze.visible = false;
+      if (e.flashBulb) e.flashBulb.visible = false;
+    }
+  }
+
+  function updateFlashLightBudget() {
+    const MAX_REAL = 5;
+    const cands = [];
+    for (let i = 0; i < entities.length; i++) {
+      const e = entities[i];
+      if (!e.alive || !e.flashOn || !e.flashLight || !e.mesh.visible) continue;
+      const d = Math.hypot(e.x - player.x, e.z - player.z);
+      if (d > 40) { e.flashLight.intensity = 0; continue; }
+      cands.push({ e: e, d: d });
+      e.flashLight.intensity = 0;
+    }
+    cands.sort(function(a, b) { return a.d - b.d; });
+    for (let i = 0; i < cands.length && i < MAX_REAL; i++) {
+      const e = cands[i].e;
+      if (e.flashLight.isSpotLight) e.flashLight.intensity = e.flashStrong ? 20 : 9;
+      else e.flashLight.intensity = 2.0;
+    }
+  }
+
+  function updateBotFlashAI(e, dt, hunting) {
+    if (!e.alive || (!e.flashLight && !e.flashBeam)) return;
+    e.flashTimer -= dt;
+    if (e.flashOn) {
+      e.flashBat -= dt;
+      if (e.flashBat <= 0) {
+        e.flashBat = 0;
+        setBotFlash(e, false);
+        e.flashTimer = 3 + Math.random() * 8;
+        return;
+      }
+    }
+    if (e.flashTimer > 0) return;
+
+    // «характер» бота: кто-то паникёр, кто-то жмот, кто-то хаотик
+    if (e.flashPersona == null) {
+      const r = Math.random();
+      e.flashPersona = r < 0.28 ? 'panic' : (r < 0.55 ? 'stingy' : (r < 0.78 ? 'chaotic' : 'normal'));
+    }
+    const p = e.flashPersona;
+    const roll = Math.random();
+
+    // спрятался — почти всегда гасит, но паникёры иногда светят из куста (глупо)
+    if (e.aiState === 'hide') {
+      if (p === 'panic' && roll < 0.18 && e.flashBat > 15) {
+        setBotFlash(e, true);
+        e.flashTimer = 0.8 + Math.random() * 1.5;
+      } else {
+        setBotFlash(e, false);
+        e.flashTimer = 1 + Math.random() * 3;
+      }
+      return;
+    }
+
+    // полностью рандомный тик (нерациональность)
+    if (roll < 0.12) {
+      // внезапно щёлкнул — без причины
+      if (e.flashBat > 5) setBotFlash(e, !e.flashOn);
+      e.flashTimer = 0.6 + Math.random() * 2.5;
+      return;
+    }
+    if (roll < 0.18 && e.flashOn) {
+      // забыл выключить / держит зря
+      e.flashTimer = 2 + Math.random() * 5;
+      return;
+    }
+
+    if (e.isCatcher || e.isBorder) {
+      let wantOn = false;
+      if (hunting) {
+        if (p === 'stingy') wantOn = e.flashBat > 35 && Math.random() < 0.55;
+        else if (p === 'panic') wantOn = e.flashBat > 5 && Math.random() < 0.95;
+        else if (p === 'chaotic') wantOn = Math.random() < 0.6;
+        else wantOn = e.flashBat > 10 && Math.random() < 0.8;
+      } else {
+        // не охотится — всё равно может светить зря
+        if (p === 'panic') wantOn = Math.random() < 0.35;
+        else if (p === 'chaotic') wantOn = Math.random() < 0.28;
+        else if (p === 'stingy') wantOn = Math.random() < 0.06;
+        else wantOn = Math.random() < 0.14;
+      }
+      // иногда гасит прямо во время погони (тупит)
+      if (hunting && e.flashOn && p !== 'panic' && Math.random() < 0.12) wantOn = false;
+      setBotFlash(e, wantOn && e.flashBat > 0);
+      e.flashTimer = (p === 'chaotic' ? 0.5 : 1.2) + Math.random() * (p === 'chaotic' ? 2.5 : 4);
+    } else if (e.isPurple) {
+      let wantOn = hunting ? Math.random() < 0.75 : Math.random() < 0.2;
+      if (p === 'chaotic') wantOn = Math.random() < 0.45;
+      if (p === 'stingy') wantOn = hunting && e.flashBat > 40 && Math.random() < 0.5;
+      setBotFlash(e, wantOn && e.flashBat > 0);
+      e.flashTimer = 1 + Math.random() * 3.5;
+    } else {
+      // союзники
+      let wantOn = false;
+      if (e.aiState === 'flee' || e.aiState === 'toBush') {
+        if (p === 'panic') wantOn = Math.random() < 0.7;
+        else if (p === 'stingy') wantOn = Math.random() < 0.25;
+        else if (p === 'chaotic') wantOn = Math.random() < 0.5;
+        else wantOn = Math.random() < 0.45;
+      } else {
+        // спокойно — иногда всё равно светят (привычка / страх)
+        if (p === 'panic') wantOn = Math.random() < 0.22;
+        else if (p === 'chaotic') wantOn = Math.random() < 0.18;
+        else wantOn = Math.random() < 0.07;
+      }
+      setBotFlash(e, wantOn && e.flashBat > 8);
+      e.flashTimer = 1 + Math.random() * 4;
+    }
+  }
+
   function spawnEntities() {
     entities = [];
 
@@ -1236,6 +1528,7 @@
       };
       e.mesh.position.set(e.x, 0, e.z);
       scene.add(e.mesh);
+      attachBotFlash(e, false);
       entities.push(e);
     }
 
@@ -1277,6 +1570,7 @@
       };
       e.mesh.position.set(e.x, 0, e.z);
       scene.add(e.mesh);
+      attachBotFlash(e, false);
       entities.push(e);
     }
 
@@ -1299,6 +1593,7 @@
       };
       e.mesh.position.set(e.x, 0, e.z);
       scene.add(e.mesh);
+      attachBotFlash(e, true);
       entities.push(e);
     }
 
@@ -1333,6 +1628,7 @@
       };
       e.mesh.position.set(e.x, 0, e.z);
       scene.add(e.mesh);
+      attachBotFlash(e, true);
       entities.push(e);
     }
 
@@ -1355,6 +1651,7 @@
       };
       e.mesh.position.set(e.x, 0, e.z);
       scene.add(e.mesh);
+      attachBotFlash(e, true);
       entities.push(e);
     }
 
@@ -1726,13 +2023,25 @@
 
       e.stateTimer -= dt;
       let speed = PLAYER_SPEED * (e.isCatcher ? CATCHER_SPEED_MULT : (e.isPurple ? PURPLE_SPEED_MULT : (e.fast ? CATCHER_SPEED_MULT : 1)));
+      // чем меньше времени — тем медленнее ловцы/фиолетовые
+      if (e.isCatcher || e.isPurple) {
+        const remain = Math.max(0, timeLeft) / ROUND_TIME;
+        speed *= (0.55 + 0.45 * remain);
+      }
       e.sprinting = false;
       if (inWater(e.x, e.z)) speed *= 0.55; // вода замедляет
 
+      // зрение: с фонарём нормальное, без — хреновое
+      const visionRange = e.flashOn
+        ? (e.isCatcher || e.isBorder ? CATCHER_VISION : CATCHER_VISION * 0.85)
+        : (e.isCatcher || e.isBorder ? CATCHER_VISION * 0.32 : CATCHER_VISION * 0.25);
+
       // Во время форы ловцы стоят на месте
       if ((e.isCatcher && !catchersActive) || (e.isPurple && !purplesActive)) {
+        setBotFlash(e, false);
         e.mesh.position.set(e.x, 0, e.z);
-        e.mesh.rotation.y = e.yaw;
+        applySmoothYaw(e, dt);
+        updateBotVisualLOD(e);
         continue;
       }
 
@@ -1740,6 +2049,12 @@
       if (!e.isCatcher && !e.isPurple && e.superBoost > 0) {
         e.superBoost -= dt;
         speed *= SUPER_MULT;
+      }
+
+      // фонарь союзников / фиолетовых (ловцы обновляют в своих ветках)
+      if (!e.isCatcher && !e.isBorder) {
+        const huntingAlly = e.isPurple || e.aiState === 'flee' || e.aiState === 'toBush';
+        updateBotFlashAI(e, dt, huntingAlly);
       }
 
       // ===== ЖЁЛТЫЕ: патруль границы =====
@@ -1754,14 +2069,14 @@
         let prey = null, preyD = 999;
         if (player.alive && !isHidden && isNearEdge(px, pz)) {
           const d = Math.hypot(e.x - px, e.z - pz);
-          if (d < 28 && d < preyD) { preyD = d; prey = { x: px, z: pz, isP: true }; }
+          if (d < visionRange * 0.7 && d < preyD) { preyD = d; prey = { x: px, z: pz, isP: true }; }
         }
         for (let j = 0; j < entities.length; j++) {
           const o = entities[j];
           if (!o.alive || o.isCatcher || o.isPurple || o.aiState === 'hide') continue;
           if (!isNearEdge(o.x, o.z)) continue;
           const d = Math.hypot(e.x - o.x, e.z - o.z);
-          if (d < 28 && d < preyD) { preyD = d; prey = { x: o.x, z: o.z, ref: o }; }
+          if (d < visionRange * 0.7 && d < preyD) { preyD = d; prey = { x: o.x, z: o.z, ref: o }; }
         }
         if (prey) {
           // преследуем пока цель у края; если ушла вглубь — бросаем
@@ -1769,6 +2084,7 @@
             prey = null;
           }
         }
+        updateBotFlashAI(e, dt, !!prey);
         if (prey) {
           const dirX = prey.x - e.x, dirZ = prey.z - e.z;
           const dl = Math.hypot(dirX, dirZ) || 1;
@@ -1806,7 +2122,8 @@
         e.x = Math.max(-boundB, Math.min(boundB, e.x));
         e.z = Math.max(-boundB, Math.min(boundB, e.z));
         e.mesh.position.set(e.x, 0, e.z);
-        e.mesh.rotation.y = e.yaw;
+        applySmoothYaw(e, dt);
+        updateBotVisualLOD(e);
         // ловят как обычные ловцы
         if (catchersActive) {
           if (player.alive && !isHidden && !cheats.god && Math.hypot(e.x - px, e.z - pz) < CATCH_DIST) {
@@ -1867,15 +2184,16 @@
         if (player.alive && !isHidden) {
           const d = Math.hypot(e.x - px, e.z - pz);
           const sc = d + crowd('P');
-          if (d < CATCHER_VISION && sc < bestScore) { bestScore = sc; nearestDist = d; nearest = { x: px, z: pz, p: true, key: 'P' }; }
+          if (d < visionRange && sc < bestScore) { bestScore = sc; nearestDist = d; nearest = { x: px, z: pz, p: true, key: 'P' }; }
         }
         for (let j = 0; j < entities.length; j++) {
           const o = entities[j];
           if (o === e || o.isCatcher || o.isPurple || !o.alive || o.aiState === 'hide') continue;
           const d = Math.hypot(e.x - o.x, e.z - o.z);
           const sc = d + crowd(o);
-          if (d < CATCHER_VISION && sc < bestScore) { bestScore = sc; nearestDist = d; nearest = { x: o.x, z: o.z, ref: o, key: o }; }
+          if (d < visionRange && sc < bestScore) { bestScore = sc; nearestDist = d; nearest = { x: o.x, z: o.z, ref: o, key: o }; }
         }
+        updateBotFlashAI(e, dt, !!nearest);
 
         // ловец теряет спрятавшегося игрока
         if (isHidden && player.alive && e.chasingPlayer) {
@@ -2275,7 +2593,8 @@
       e.z = Math.max(-bound, Math.min(bound, e.z));
 
       e.mesh.position.set(e.x, 0, e.z);
-      e.mesh.rotation.y = e.yaw;
+      applySmoothYaw(e, dt);
+      updateBotVisualLOD(e);
 
       if (e.isPurple && purplesActive) {
         for (let j = 0; j < entities.length; j++) {
@@ -2595,9 +2914,32 @@
         updateArenaShrink();
         updatePlayer(dt);
         updateEntities(dt);
+        updateFlashLightBudget();
         updateFireflies(dt);
       }
     }
+    // RGB-стена: видна только рядом с границей, opacity растёт при приближении
+    if (zoneWalls && player) {
+      zoneHue = (zoneHue + dt * 0.35) % 1;
+      const edgeDist = Math.min(
+        arenaHalf - Math.abs(player.x),
+        arenaHalf - Math.abs(player.z)
+      );
+      // дальше 14 м — почти не видно; в упор — ярко
+      const near = 1 - Math.max(0, Math.min(1, edgeDist / 14));
+      const wallOp = near * near * 0.72;   // стены
+      const edgeOp = near * near * 0.95;   // кромка
+      const c = new THREE.Color().setHSL(zoneHue, 1.0, 0.55);
+      const c2 = new THREE.Color().setHSL((zoneHue + 0.33) % 1, 1.0, 0.7);
+      zoneWalls.traverse(function(ch) {
+        if (!ch.isMesh || !ch.material || !ch.material.color) return;
+        const isEdge = ch.material.opacity > 0.55 || (ch.material.userData && ch.material.userData.isEdge);
+        ch.material.color.copy(isEdge ? c2 : c);
+        ch.material.opacity = isEdge ? edgeOp : wallOp;
+        ch.visible = wallOp > 0.02;
+      });
+    }
+
     updateUI();
     if (renderer && scene && camera) {
       renderer.render(scene, camera);
