@@ -419,6 +419,8 @@
   let lastFenceRebuild = -1;
   let flashLight;
   let zoneHue = 0;
+  const _zoneColA = new THREE.Color();
+  const _zoneColB = new THREE.Color();
   let keys = {};
   let joy = { x: 0, y: 0, active: false };
   let look = { lastX: 0, lastY: 0, active: false };
@@ -636,6 +638,7 @@
     buildFlora();
     buildRiver();
     buildDetails();
+    buildObsGrid();
     clock = new THREE.Clock();
     window.addEventListener('resize', onResize);
     setupControls();
@@ -695,9 +698,13 @@
     head.position.y = 3.25;
     group.add(head);
 
-    const light = new THREE.PointLight(0xffe8b0, 0.7, 11, 1.6);
-    light.position.y = 3.1;
-    group.add(light);
+    // без PointLight на каждый фонарь — они давали фризы; только emissive-«оголёк»
+    const glow = new THREE.Mesh(
+      new THREE.SphereGeometry(0.12, 6, 5),
+      new THREE.MeshBasicMaterial({ color: 0xffe8b0 })
+    );
+    glow.position.y = 3.1;
+    group.add(glow);
 
     group.position.set(x, 0, z);
     scene.add(group);
@@ -874,24 +881,15 @@
     scene.add(group);
   }
 
+  // Декоративный забор — ОДИН раз на стартовый размер. Сужение = только RGB-стены + clamp.
   function createFence(half) {
-    half = half == null ? arenaHalf : half;
-    // убрать старый забор
-    if (fenceGroup) {
-      scene.remove(fenceGroup);
-      fenceGroup.traverse(function(ch) {
-        if (ch.geometry) ch.geometry.dispose();
-        if (ch.material) ch.material.dispose();
-      });
-      fenceGroup = null;
-    }
-    // убрать старые хитбоксы забора
-    obstacles = obstacles.filter(function(o) { return !o.isFence; });
+    half = half == null ? ARENA_START : half;
+    if (fenceGroup) return; // не пересобираем — это и давало гигантские фризы
 
     fenceGroup = new THREE.Group();
     const fenceMat = new THREE.MeshLambertMaterial({ color: 0x3a2a1a, flatShading: true });
     const postMat = new THREE.MeshLambertMaterial({ color: 0x2a1f14, flatShading: true });
-    const step = 3.5;
+    const step = 4.0;
     const postPos = [];
 
     function addSegment(x1, z1, x2, z2) {
@@ -900,9 +898,7 @@
       const posts = Math.max(2, Math.ceil(len / step));
       for (let i = 0; i <= posts; i++) {
         const t = i / posts;
-        const px = x1 + dx * t;
-        const pz = z1 + dz * t;
-        postPos.push(px, pz);
+        postPos.push(x1 + dx * t, z1 + dz * t);
       }
       for (let h of [0.45, 0.95, 1.4]) {
         const rail = new THREE.Mesh(new THREE.BoxGeometry(len, 0.08, 0.08), fenceMat);
@@ -911,82 +907,62 @@
         fenceGroup.add(rail);
       }
     }
-
     addSegment(-half, -half,  half, -half);
     addSegment( half, -half,  half,  half);
     addSegment( half,  half, -half,  half);
     addSegment(-half,  half, -half, -half);
     const nPost = postPos.length / 2;
     const postsIM = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.09, 0.11, 1.7, 5), postMat, nPost);
-    postsIM.frustumCulled = false;
+    postsIM.frustumCulled = true;
     const pm = new THREE.Matrix4();
     for (let i = 0; i < nPost; i++) postsIM.setMatrixAt(i, pm.makeTranslation(postPos[i * 2], 0.85, postPos[i * 2 + 1]));
     postsIM.instanceMatrix.needsUpdate = true;
     fenceGroup.add(postsIM);
     scene.add(fenceGroup);
 
-    // RGB-стена ровно по хитбоксу (чтобы было видно, где нельзя пройти)
-    if (zoneWalls) {
-      scene.remove(zoneWalls);
-      zoneWalls.traverse(function(ch) {
-        if (ch.geometry) ch.geometry.dispose();
-        if (ch.material) {
-          if (Array.isArray(ch.material)) ch.material.forEach(function(m) { m.dispose(); });
-          else ch.material.dispose();
-        }
-      });
-      zoneWalls = null;
-    }
+    // RGB-стены: создаём один раз, дальше только двигаем/скейлим
     zoneWalls = new THREE.Group();
-    const wallH = 2.6;
-    const wallT = 0.18;
+    const wallH = 2.6, wallT = 0.18;
     const wallMat = new THREE.MeshBasicMaterial({
-      color: 0xff0044,
-      transparent: true,
-      opacity: 0.0,
-      side: THREE.DoubleSide,
-      depthWrite: false
+      color: 0xff0044, transparent: true, opacity: 0.0,
+      side: THREE.DoubleSide, depthWrite: false
     });
-    // 4 стены: юг/север/запад/восток — центр на half
-    const south = new THREE.Mesh(new THREE.BoxGeometry(half * 2 + wallT, wallH, wallT), wallMat);
-    south.position.set(0, wallH * 0.5, -half);
-    zoneWalls.add(south);
-    const north = new THREE.Mesh(new THREE.BoxGeometry(half * 2 + wallT, wallH, wallT), wallMat.clone());
-    north.position.set(0, wallH * 0.5, half);
-    zoneWalls.add(north);
-    const west = new THREE.Mesh(new THREE.BoxGeometry(wallT, wallH, half * 2 + wallT), wallMat.clone());
-    west.position.set(-half, wallH * 0.5, 0);
-    zoneWalls.add(west);
-    const east = new THREE.Mesh(new THREE.BoxGeometry(wallT, wallH, half * 2 + wallT), wallMat.clone());
-    east.position.set(half, wallH * 0.5, 0);
-    zoneWalls.add(east);
-    // верхняя кромка-линия ярче
-    const edgeMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.7 });
+    // юг, север, запад, восток + 4 кромки
+    const south = new THREE.Mesh(new THREE.BoxGeometry(1, wallH, wallT), wallMat);
+    const north = new THREE.Mesh(new THREE.BoxGeometry(1, wallH, wallT), wallMat.clone());
+    const west = new THREE.Mesh(new THREE.BoxGeometry(wallT, wallH, 1), wallMat.clone());
+    const east = new THREE.Mesh(new THREE.BoxGeometry(wallT, wallH, 1), wallMat.clone());
+    south.name = 's'; north.name = 'n'; west.name = 'w'; east.name = 'e';
+    [south, north, west, east].forEach(function(m) { m.position.y = wallH * 0.5; zoneWalls.add(m); });
+    const edgeMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0 });
     edgeMat.userData = { isEdge: true };
-    [[0, -half], [0, half], [-half, 0], [half, 0]].forEach(function(p, idx) {
-      const len = (idx < 2) ? half * 2 : half * 2;
+    ['se', 'ne', 'we', 'ee'].forEach(function(nm) {
       const em = edgeMat.clone();
       em.userData = { isEdge: true };
-      const edge = new THREE.Mesh(
-        new THREE.BoxGeometry(idx < 2 ? len : wallT * 1.5, 0.08, idx < 2 ? wallT * 1.5 : len),
-        em
-      );
-      edge.position.set(p[0], wallH + 0.02, p[1]);
+      const edge = new THREE.Mesh(new THREE.BoxGeometry(1, 0.08, 1), em);
+      edge.name = nm;
+      edge.position.y = wallH + 0.02;
       zoneWalls.add(edge);
     });
     scene.add(zoneWalls);
-
-    // сплошные хитбоксы стен забора — ровно на half (как RGB-стена)
-    const stepH = 1.6;
-    for (let x = -half; x <= half; x += stepH) {
-      obstacles.push({ x: x, z: -half, r: 0.95, isFence: true });
-      obstacles.push({ x: x, z:  half, r: 0.95, isFence: true });
-    }
-    for (let z = -half; z <= half; z += stepH) {
-      obstacles.push({ x: -half, z: z, r: 0.95, isFence: true });
-      obstacles.push({ x:  half, z: z, r: 0.95, isFence: true });
-    }
+    updateZoneWalls(half);
     lastFenceRebuild = half;
+  }
+
+  function updateZoneWalls(half) {
+    if (!zoneWalls) return;
+    const wallT = 0.18;
+    const span = half * 2 + wallT;
+    zoneWalls.children.forEach(function(m) {
+      if (m.name === 's') { m.scale.set(span, 1, 1); m.position.set(0, m.position.y, -half); }
+      else if (m.name === 'n') { m.scale.set(span, 1, 1); m.position.set(0, m.position.y, half); }
+      else if (m.name === 'w') { m.scale.set(1, 1, span); m.position.set(-half, m.position.y, 0); }
+      else if (m.name === 'e') { m.scale.set(1, 1, span); m.position.set(half, m.position.y, 0); }
+      else if (m.name === 'se') { m.scale.set(span, 1, wallT * 1.5); m.position.set(0, m.position.y, -half); }
+      else if (m.name === 'ne') { m.scale.set(span, 1, wallT * 1.5); m.position.set(0, m.position.y, half); }
+      else if (m.name === 'we') { m.scale.set(wallT * 1.5, 1, span); m.position.set(-half, m.position.y, 0); }
+      else if (m.name === 'ee') { m.scale.set(wallT * 1.5, 1, span); m.position.set(half, m.position.y, 0); }
+    });
   }
 
   function updateArenaShrink() {
@@ -1013,9 +989,10 @@
         be.mesh.visible = false;
       }
     }
-    // пересобираем забор только когда сдвиг заметный (экономия FPS)
-    if (Math.abs(arenaHalf - lastFenceRebuild) >= 1.2) {
-      createFence(arenaHalf);
+    // только двигаем RGB-стены (без dispose/create — иначе фризы)
+    if (Math.abs(arenaHalf - lastFenceRebuild) >= 0.5) {
+      updateZoneWalls(arenaHalf);
+      lastFenceRebuild = arenaHalf;
     }
     // мягко выталкиваем всех, кто оказался снаружи
     const soft = arenaHalf - 0.6;
@@ -1041,19 +1018,18 @@
     if (e.x < -lim) fx += (-lim - e.x) / 8 * 1.5;
     if (e.z > lim) fz -= (e.z - lim) / 8 * 1.5;
     if (e.z < -lim) fz += (-lim - e.z) / 8 * 1.5;
-    for (let i = 0; i < obstacles.length; i++) {
-      const o = obstacles[i];
+    forNearbyObs(e.x, e.z, 6, function(o) {
       const ox = o.x - e.x, oz = o.z - e.z;
-      if (Math.abs(ox) > 6 || Math.abs(oz) > 6) continue;
+      if (Math.abs(ox) > 6 || Math.abs(oz) > 6) return;
       const od = Math.hypot(ox, oz) || 1;
       const rr = o.r + 2.2;
-      if (od > rr) continue;
-      if ((ox * dirX + oz * dirZ) / od < 0.2) continue; // не по курсу
+      if (od > rr) return;
+      if ((ox * dirX + oz * dirZ) / od < 0.2) return;
       const w = (rr - od) / rr * 1.6;
       const sgn = (dirX * oz - dirZ * ox) > 0 ? 1 : -1;
       fx += dirZ * sgn * w - (ox / od) * w * 0.4;
       fz += -dirX * sgn * w - (oz / od) * w * 0.4;
-    }
+    });
     const dr = e.x - riverX(e.z);
     if (Math.abs(dr) < 6 && !BRIDGES.some(function(b) { return Math.abs(e.z - b) < 5; })) {
       fx += (dr >= 0 ? 1 : -1) * (6 - Math.abs(dr)) / 6 * 1.4;
@@ -1070,9 +1046,12 @@
 
   let fireflies = null, fireflyBase = null, fireT = 0;
 
+  let _ffSkip = 0;
   function updateFireflies(dt) {
     if (!fireflies) return;
     fireT += dt;
+    // раз в 2 кадра — меньше CPU
+    if ((++_ffSkip) & 1) return;
     const a = fireflies.geometry.attributes.position.array;
     for (let i = 0; i < fireflyBase.length; i++) {
       const b = fireflyBase[i];
@@ -1103,31 +1082,31 @@
       scene.add(im);
     }
     // камни (большие ещё и коллизия)
-    put(270, new THREE.DodecahedronGeometry(1, 0), new THREE.MeshLambertMaterial({ color: 0x585862, flatShading: true }), (x, z) => {
+    put(120, new THREE.DodecahedronGeometry(1, 0), new THREE.MeshLambertMaterial({ color: 0x585862, flatShading: true }), (x, z) => {
       const k = rnd(0.35, 1.3);
       if (k > 0.9 && Math.hypot(x, z) > 10) obstacles.push({ x: x, z: z, r: k * 0.85 });
       return m.compose(p.set(x, k * 0.35, z), q.setFromEuler(eu.set(rnd(0, 6), rnd(0, 6), rnd(0, 6))), s.set(k, k * 0.7, k));
     });
     // пни
-    put(130, new THREE.CylinderGeometry(0.35, 0.45, 0.5, 6), new THREE.MeshLambertMaterial({ color: 0x4a3524, flatShading: true }), (x, z) => {
+    put(60, new THREE.CylinderGeometry(0.35, 0.45, 0.5, 6), new THREE.MeshLambertMaterial({ color: 0x4a3524, flatShading: true }), (x, z) => {
       const k = rnd(0.7, 1.3);
       if (Math.hypot(x, z) > 10) obstacles.push({ x: x, z: z, r: 0.4 * k });
       return m.compose(p.set(x, 0.25 * k, z), q.identity(), s.set(k, k, k));
     });
     // поваленные бревна
-    put(100, new THREE.CylinderGeometry(0.22, 0.22, 2.6, 6), new THREE.MeshLambertMaterial({ color: 0x4a3a28, flatShading: true }), (x, z) =>
+    put(40, new THREE.CylinderGeometry(0.22, 0.22, 2.6, 6), new THREE.MeshLambertMaterial({ color: 0x4a3a28, flatShading: true }), (x, z) =>
       m.compose(p.set(x, 0.2, z), q.setFromEuler(eu.set(0, rnd(0, 6.28), Math.PI / 2)), s.set(1, rnd(0.7, 1.4), 1)));
-    // цветы
-    put(1500, new THREE.SphereGeometry(0.09, 4, 3), new THREE.MeshBasicMaterial({ color: 0xffffff }), (x, z) =>
+    // цветы (сильно урезано — были 1500 draw-инстансов ради красоты)
+    put(250, new THREE.SphereGeometry(0.09, 4, 3), new THREE.MeshBasicMaterial({ color: 0xffffff }), (x, z) =>
       m.compose(p.set(x, rnd(0.12, 0.3), z), q.identity(), s.set(1, 1, 1)), [0xd05aa0, 0xe0d060, 0xe0e0ff, 0xd07040, 0x9a70e0]);
     // светящиеся грибы
-    put(500, new THREE.SphereGeometry(0.12, 5, 4), new THREE.MeshBasicMaterial({ color: 0xffffff }), (x, z) => {
+    put(120, new THREE.SphereGeometry(0.12, 5, 4), new THREE.MeshBasicMaterial({ color: 0xffffff }), (x, z) => {
       const k = rnd(0.7, 1.6);
       return m.compose(p.set(x, 0.08 * k, z), q.identity(), s.set(k, k * 0.6, k));
     }, [0x55ffd0, 0x66e0ff, 0xb08cff]);
 
     // светлячки (больше возле реки)
-    const N = 700, arr = new Float32Array(N * 3);
+    const N = 180, arr = new Float32Array(N * 3);
     fireflyBase = [];
     for (let i = 0; i < N; i++) {
       let x, z;
@@ -1198,9 +1177,9 @@
       im.instanceMatrix.needsUpdate = true;
       scene.add(im);
     }
-    scatter(7500, new THREE.ConeGeometry(0.16, 1, 4), 0x2f7a2f, 0x0c2e0c, 0.5, 1.2, 0.9, false);
-    scatter(2000, new THREE.ConeGeometry(0.12, 1, 4), 0x4a8a3a, 0x12320e, 1.0, 2.0, 1.2, true);
-    scatter(900, new THREE.SphereGeometry(1, 5, 4), 0x1f5a25, 0x0a280c, 0.5, 1.1, 0.7, false);
+    scatter(2200, new THREE.ConeGeometry(0.16, 1, 4), 0x2f7a2f, 0x0c2e0c, 0.5, 1.2, 0.9, false);
+    scatter(600, new THREE.ConeGeometry(0.12, 1, 4), 0x4a8a3a, 0x12320e, 1.0, 2.0, 1.2, true);
+    scatter(280, new THREE.SphereGeometry(1, 5, 4), 0x1f5a25, 0x0a280c, 0.5, 1.1, 0.7, false);
   }
 
   // Река + мосты
@@ -1307,20 +1286,12 @@
     e.flashCore = makeBeamLayer(beamRad * 0.32, beamLen * 0.88, 0xfffaf0, strong ? 0.26 : 0.16, pitchDown);
     e.flashHaze = makeBeamLayer(beamRad * 1.55, beamLen * 0.75, 0xffd090, strong ? 0.07 : 0.04, pitchDown);
 
-    let light;
+    // без реального SpotLight/PointLight на каждого бота — только видимый конус
+    // (десятки lights = фризы в Three.js). Ближний «настоящий» свет — из бюджета, max 3.
+    let light = null;
     if (strong) {
-      light = new THREE.SpotLight(0xfff0d0, 0, 36, Math.PI / 7.5, 0.4, 0.85);
-      light.position.set(0, 1.42, 0);
-      const tgt = new THREE.Object3D();
-      // цель: вперёд и вниз под 16°
-      const td = 10;
-      tgt.position.set(0, -Math.sin(pitchDown) * td, -Math.cos(pitchDown) * td);
-      e.mesh.add(tgt);
-      e.mesh.add(light);
-      light.target = tgt;
-    } else {
-      light = new THREE.PointLight(0xffe8c0, 0, 5, 2);
-      light.position.set(0.15, 1.4, 0.1);
+      light = new THREE.PointLight(0xfff0d0, 0, 14, 1.5);
+      light.position.set(0, 1.4, -1.2);
       e.mesh.add(light);
     }
     e.flashLight = light;
@@ -1396,21 +1367,22 @@
   }
 
   function updateFlashLightBudget() {
-    const MAX_REAL = 5;
-    const cands = [];
+    const MAX_REAL = 3;
+    let best = [null, null, null];
+    let bestD = [1e9, 1e9, 1e9];
     for (let i = 0; i < entities.length; i++) {
       const e = entities[i];
-      if (!e.alive || !e.flashOn || !e.flashLight || !e.mesh.visible) continue;
-      const d = Math.hypot(e.x - player.x, e.z - player.z);
-      if (d > 40) { e.flashLight.intensity = 0; continue; }
-      cands.push({ e: e, d: d });
+      if (!e.alive || !e.flashOn || !e.flashLight) continue;
       e.flashLight.intensity = 0;
+      if (!e.mesh.visible) continue;
+      const d = Math.hypot(e.x - player.x, e.z - player.z);
+      if (d > 28) continue;
+      if (d < bestD[0]) { bestD[2] = bestD[1]; best[2] = best[1]; bestD[1] = bestD[0]; best[1] = best[0]; bestD[0] = d; best[0] = e; }
+      else if (d < bestD[1]) { bestD[2] = bestD[1]; best[2] = best[1]; bestD[1] = d; best[1] = e; }
+      else if (d < bestD[2]) { bestD[2] = d; best[2] = e; }
     }
-    cands.sort(function(a, b) { return a.d - b.d; });
-    for (let i = 0; i < cands.length && i < MAX_REAL; i++) {
-      const e = cands[i].e;
-      if (e.flashLight.isSpotLight) e.flashLight.intensity = e.flashStrong ? 20 : 9;
-      else e.flashLight.intensity = 2.0;
+    for (let i = 0; i < MAX_REAL; i++) {
+      if (best[i] && best[i].flashLight) best[i].flashLight.intensity = best[i].flashStrong ? 3.5 : 1.8;
     }
   }
 
@@ -1817,20 +1789,52 @@
   }
 
   // ================== UPDATE ==================
-  function resolveCollision(obj, radius) {
+  // Spatial hash obstacles — вместо полного перебора каждый кадр
+  let obsGrid = null;
+  const OBS_CELL = 8;
+  function buildObsGrid() {
+    obsGrid = Object.create(null);
     for (let i = 0; i < obstacles.length; i++) {
       const o = obstacles[i];
+      const cx = Math.floor(o.x / OBS_CELL);
+      const cz = Math.floor(o.z / OBS_CELL);
+      const key = cx + ',' + cz;
+      if (!obsGrid[key]) obsGrid[key] = [];
+      obsGrid[key].push(o);
+    }
+  }
+  function forNearbyObs(x, z, radius, fn) {
+    if (!obsGrid) {
+      for (let i = 0; i < obstacles.length; i++) fn(obstacles[i]);
+      return;
+    }
+    const r = radius + 1;
+    const x0 = Math.floor((x - r) / OBS_CELL);
+    const x1 = Math.floor((x + r) / OBS_CELL);
+    const z0 = Math.floor((z - r) / OBS_CELL);
+    const z1 = Math.floor((z + r) / OBS_CELL);
+    for (let cx = x0; cx <= x1; cx++) {
+      for (let cz = z0; cz <= z1; cz++) {
+        const cell = obsGrid[cx + ',' + cz];
+        if (!cell) continue;
+        for (let i = 0; i < cell.length; i++) fn(cell[i]);
+      }
+    }
+  }
+
+  function resolveCollision(obj, radius) {
+    forNearbyObs(obj.x, obj.z, radius + 2, function(o) {
       const dx = obj.x - o.x;
       const dz = obj.z - o.z;
       const minDist = radius + o.r;
-      if (dx > minDist || dx < -minDist || dz > minDist || dz < -minDist) continue;
+      if (dx > minDist || dx < -minDist || dz > minDist || dz < -minDist) return;
       const dist = Math.hypot(dx, dz);
       if (dist < minDist && dist > 0.001) {
         const push = (minDist - dist) / dist;
         obj.x += dx * push;
         obj.z += dz * push;
       }
-    }
+    });
   }
 
   // сколько людей уже в укрытии (игрок + боты, включая идущих к нему)
@@ -2007,14 +2011,35 @@
     }
   }
 
+  let _aiTick = 0;
   function updateEntities(dt) {
     const px = player.x, pz = player.z;
     const catchersActive = headstartLeft <= 0;
     const purplesActive = (ROUND_TIME - timeLeft) >= PURPLE_ACTIVATE;
+    _aiTick++;
 
     for (let i = 0; i < entities.length; i++) {
       const e = entities[i];
       if (!e.alive) continue;
+
+      // дальние боты: полный ИИ раз в 2–3 кадра (меньше микрофризов)
+      const distP = Math.hypot(e.x - px, e.z - pz);
+      e._nearPlayer = distP < 45;
+      if (!e._nearPlayer && ((i + _aiTick) % 3) !== 0) {
+        // только доезд по уже выбранному курсу
+        if (e._lastFx != null) {
+          let speed = PLAYER_SPEED * (e.isCatcher ? CATCHER_SPEED_MULT : 1) * 0.85;
+          e.x += e._lastFx * speed * dt;
+          e.z += e._lastFz * speed * dt;
+          const bound = arenaHalf - 0.5;
+          e.x = Math.max(-bound, Math.min(bound, e.x));
+          e.z = Math.max(-bound, Math.min(bound, e.z));
+          e.mesh.position.set(e.x, 0, e.z);
+          applySmoothYaw(e, dt);
+        }
+        updateBotVisualLOD(e);
+        continue;
+      }
 
       if (e.sprintCd > 0) {
         e.sprintCd -= dt;
@@ -2592,6 +2617,8 @@
       e.x = Math.max(-bound, Math.min(bound, e.x));
       e.z = Math.max(-bound, Math.min(bound, e.z));
 
+      e._lastFx = Math.sin(e.yaw);
+      e._lastFz = Math.cos(e.yaw);
       e.mesh.position.set(e.x, 0, e.z);
       applySmoothYaw(e, dt);
       updateBotVisualLOD(e);
@@ -2886,6 +2913,8 @@
     hiddenSpot = null;
     arenaHalf = ARENA_START;
     createFence(ARENA_START);
+    updateZoneWalls(ARENA_START);
+    lastFenceRebuild = ARENA_START;
     const hb = document.getElementById('hideBtn');
     if (hb) { hb.style.display = 'none'; hb.classList.remove('active'); }
     flashLight.intensity = 0;
@@ -2925,19 +2954,19 @@
         arenaHalf - Math.abs(player.x),
         arenaHalf - Math.abs(player.z)
       );
-      // дальше 14 м — почти не видно; в упор — ярко
       const near = 1 - Math.max(0, Math.min(1, edgeDist / 14));
-      const wallOp = near * near * 0.72;   // стены
-      const edgeOp = near * near * 0.95;   // кромка
-      const c = new THREE.Color().setHSL(zoneHue, 1.0, 0.55);
-      const c2 = new THREE.Color().setHSL((zoneHue + 0.33) % 1, 1.0, 0.7);
-      zoneWalls.traverse(function(ch) {
-        if (!ch.isMesh || !ch.material || !ch.material.color) return;
-        const isEdge = ch.material.opacity > 0.55 || (ch.material.userData && ch.material.userData.isEdge);
-        ch.material.color.copy(isEdge ? c2 : c);
+      const wallOp = near * near * 0.72;
+      const edgeOp = near * near * 0.95;
+      _zoneColA.setHSL(zoneHue, 1.0, 0.55);
+      _zoneColB.setHSL((zoneHue + 0.33) % 1, 1.0, 0.7);
+      for (let zi = 0; zi < zoneWalls.children.length; zi++) {
+        const ch = zoneWalls.children[zi];
+        if (!ch.isMesh || !ch.material || !ch.material.color) continue;
+        const isEdge = ch.material.userData && ch.material.userData.isEdge;
+        ch.material.color.copy(isEdge ? _zoneColB : _zoneColA);
         ch.material.opacity = isEdge ? edgeOp : wallOp;
         ch.visible = wallOp > 0.02;
-      });
+      }
     }
 
     updateUI();
