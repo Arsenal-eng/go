@@ -402,6 +402,7 @@
   const CATCHER_SPEED_MULT = 1.2;
   let playAsCatcher = false;
   let playAsPurple = false;
+  let playAsZombie = false; // игрок заражён и теперь играет за зомби
   let zombieMode = false;
   let lightPlusMode = false;
   const ZOMBIE_SPEED_MULT = 1.7; // зомби заметно быстрее обычного игрока
@@ -631,12 +632,12 @@
     camera.position.set(0, 1.6, 0);
 
     // Очень слабый общий свет (почти темнота)
-    const ambient = new THREE.AmbientLight(0x0a0a14, 0.07);
+    const ambient = new THREE.AmbientLight(0x080810, 0.035);
     scene.add(ambient);
     ambientRef = ambient;
 
     // Слабая луна
-    const moon = new THREE.DirectionalLight(0x667799, 0.08);
+    const moon = new THREE.DirectionalLight(0x556688, 0.035);
     moon.position.set(30, 50, -20);
     scene.add(moon);
 
@@ -957,9 +958,9 @@
   function buildBushes() {
     if (!bushBlobs.length) return;
     const defs = [
-      { color: 0x2c6a2c, emissive: 0x0d3a0d },
-      { color: 0x378237, emissive: 0x124a12 },
-      { color: 0x246024, emissive: 0x0b330b }
+      { color: 0x2c6a2c, emissive: 0x020902 },
+      { color: 0x378237, emissive: 0x030b03 },
+      { color: 0x246024, emissive: 0x020802 }
     ];
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), sc = new THREE.Vector3();
     defs.forEach(function(d, mi) {
@@ -1027,20 +1028,20 @@
     const pal = SIGN_PAL[k % SIGN_PAL.length];
     const sign = new THREE.Mesh(
       new THREE.PlaneGeometry(2.5, 0.6),
-      new THREE.MeshBasicMaterial({ map: textTex(SIGN_TEXT[k % SIGN_TEXT.length], 512, 124, pal.fg, pal.bg, pal.bd) })
+      new THREE.MeshLambertMaterial({ map: textTex(SIGN_TEXT[k % SIGN_TEXT.length], 512, 124, pal.fg, pal.bg, pal.bd) })
     );
     sign.position.set(0, Math.min(2.2, h - 0.35), d / 2 + 0.12);
     group.add(sign);
 
     const mat = new THREE.Mesh(
       new THREE.PlaneGeometry(1.7, 0.9),
-      new THREE.MeshBasicMaterial({ map: textTex(MAT_TEXT[k % MAT_TEXT.length], 256, 136, '#e6d9b8', '#3a2c1c', '#6a5030') })
+      new THREE.MeshLambertMaterial({ map: textTex(MAT_TEXT[k % MAT_TEXT.length], 256, 136, '#e6d9b8', '#3a2c1c', '#6a5030') })
     );
     mat.rotation.x = -Math.PI / 2;
     mat.position.set(0, 0.05, d / 2 + 0.75);
     group.add(mat);
 
-    const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.13, 6, 5), new THREE.MeshBasicMaterial({ color: 0xff3b3b }));
+    const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.13, 6, 5), new THREE.MeshLambertMaterial({ color: 0x883030 }));
     beacon.position.set(w / 2 - 0.35, h + 0.32, d / 2 - 0.2);
     group.add(beacon);
 
@@ -1456,8 +1457,8 @@
     g.setIndex(idx);
     g.computeVertexNormals();
     // MeshBasic — фонарь не выбеливает реку в голубой лёд
-    scene.add(new THREE.Mesh(g, new THREE.MeshBasicMaterial({
-      vertexColors: true, transparent: true, opacity: 0.82, depthWrite: true
+    scene.add(new THREE.Mesh(g, new THREE.MeshLambertMaterial({
+      vertexColors: true, transparent: true, opacity: 0.72, depthWrite: true
     })));
     // тёмное дно
     const bedPos = [], bedIdx = [];
@@ -2022,6 +2023,23 @@
     }
   }
 
+  function infectPlayer() {
+    if (!zombieMode || playAsZombie || !player.alive) return;
+    playAsZombie = true;
+    isHidden = false;
+    hidePressed = false;
+    const hb = document.getElementById('hideBtn');
+    if (hb) hb.style.display = 'none';
+    if (hb) hb.classList.remove('active');
+    // После заражения управление не заканчивается: игрок продолжает матч за зомби.
+    player.stamina = 1;
+    player.sprintCd = 0;
+    const status = document.getElementById('statusVal');
+    if (status) { status.textContent = 'ЗОМБИ'; status.style.color = '#84cc16'; }
+    const label = document.getElementById('purpleLabel');
+    if (label) label.textContent = 'ТЫ ЗАРАЖЁН — ОХОТЬСЯ!';
+  }
+
   function infectEntity(o) {
     if (!o || !o.alive || o.isCatcher || o.isPurple || o.isZombie) return;
     o.isCatcher = true;
@@ -2281,7 +2299,7 @@
   function useSuper() {
     if (!gameActive || !player.alive) return;
     // супер только у зелёного
-    if (playAsCatcher || playAsPurple) return;
+    if (playAsCatcher || playAsPurple || playAsZombie) return;
     if (!cheats.superInf && (superCd > 0 || superUses >= SUPER_MAX)) return;
     const sinY = Math.sin(player.yaw);
     const cosY = Math.cos(player.yaw);
@@ -2418,13 +2436,13 @@
     const len = Math.hypot(mx, mz);
     if (len > 0) { mx /= len; mz /= len; }
 
-    let speed = PLAYER_SPEED * (playAsCatcher ? CATCHER_SPEED_MULT : (playAsPurple ? PURPLE_SPEED_MULT : 1));
+    let speed = PLAYER_SPEED * (playAsZombie ? ZOMBIE_SPEED_MULT : (playAsCatcher ? CATCHER_SPEED_MULT : (playAsPurple ? PURPLE_SPEED_MULT : 1)));
     player.sprinting = false;
     if (isHidden) { mx = 0; mz = 0; moving = false; } // в укрытии не ходим
     if (inWater(player.x, player.z)) speed *= 0.55;
-    if (!playAsCatcher && !playAsPurple && superBoost > 0) speed *= SUPER_MULT;
-    const sprintTime = playAsCatcher ? CATCHER_SPRINT_TIME : (playAsPurple ? PURPLE_SPRINT_TIME : PLAYER_SPRINT_TIME);
-    const sprintCdMax = playAsCatcher ? CATCHER_SPRINT_CD * 0.5 : (playAsPurple ? PURPLE_SPRINT_CD : MY_SPRINT_CD);
+    if (!playAsCatcher && !playAsPurple && !playAsZombie && superBoost > 0) speed *= SUPER_MULT;
+    const sprintTime = (playAsCatcher || playAsZombie) ? CATCHER_SPRINT_TIME : (playAsPurple ? PURPLE_SPRINT_TIME : PLAYER_SPRINT_TIME);
+    const sprintCdMax = (playAsCatcher || playAsZombie) ? CATCHER_SPRINT_CD * 0.5 : (playAsPurple ? PURPLE_SPRINT_CD : MY_SPRINT_CD);
     if (sprintPressed && superBoost <= 0 && player.stamina > 0 && player.sprintCd <= 0 && moving) {
       speed *= SPRINT_MULT;
       player.sprinting = true;
@@ -2468,7 +2486,18 @@
       }
     }
     const hideBtn = document.getElementById('hideBtn');
-    if (playAsCatcher) {
+    if (playAsZombie) {
+      isHidden = false;
+      if (hideBtn) hideBtn.style.display = 'none';
+      // Заражённый игрок обращает выживших в зомби касанием.
+      for (let i = 0; i < entities.length; i++) {
+        const o = entities[i];
+        if (!o.alive || o.isCatcher || o.isPurple || o.isZombie || o.aiState === 'hide') continue;
+        if (Math.hypot(o.x - player.x, o.z - player.z) < ZOMBIE_CATCH) infectEntity(o);
+      }
+      const greensLeft = entities.some(o => o.alive && !o.isCatcher && !o.isPurple && !o.isZombie);
+      if (!greensLeft) endGame(true, 'Вся арена заражена!');
+    } else if (playAsCatcher) {
       isHidden = false;
       if (hideBtn) hideBtn.style.display = 'none';
       // ловим зелёных
@@ -2481,7 +2510,6 @@
           o.mesh.visible = false;
         }
       }
-      // победа ловца: зелёных не осталось
       let greensLeft = 0;
       for (let i = 0; i < entities.length; i++) {
         const o = entities[i];
@@ -2561,6 +2589,7 @@
       // без фонарика — плотный туман; у фиолета туман гуще даже с фонарём
       let fogTarget = cheats.night ? 0.01 : (flashlightOn ? 0.02 : 0.1);
       if (playAsPurple && !cheats.night) fogTarget = flashlightOn ? 0.055 : 0.14;
+      if (playAsZombie && !cheats.night) fogTarget = flashlightOn ? 0.02 : 0.1;
 
       // В light+ туман рассеивается рядом с союзниками, у которых включён фонарь.
       if (lightPlusMode && !playAsCatcher && !playAsPurple && !zombieMode && !cheats.night) {
@@ -2576,8 +2605,8 @@
       }
       scene.fog.density += (fogTarget - scene.fog.density) * Math.min(1, dt * 5);
       if (ambientRef) {
-        ambientRef.intensity += ((cheats.night ? 0.9 : 0.07) - ambientRef.intensity) * Math.min(1, dt * 5);
-        ambientRef.color.setHex(cheats.night ? 0x4a7a5a : 0x0a0a14);
+        ambientRef.intensity += ((cheats.night ? 0.9 : 0.035) - ambientRef.intensity) * Math.min(1, dt * 5);
+        ambientRef.color.setHex(cheats.night ? 0x4a7a5a : 0x080810);
       }
     }
 
@@ -2738,9 +2767,9 @@
         // ловят / заражают
         if (catchersActive) {
           const cDist = e.isZombie ? ZOMBIE_CATCH : CATCH_DIST;
-          if (!playAsCatcher && !playAsPurple && player.alive && !isHidden && !cheats.god && Math.hypot(e.x - px, e.z - pz) < cDist) {
-            player.alive = false;
-            endGame(false, zombieMode || e.isZombie ? 'Тебя заразили!' : null);
+          if (!playAsCatcher && !playAsPurple && !playAsZombie && player.alive && !isHidden && !cheats.god && Math.hypot(e.x - px, e.z - pz) < cDist) {
+            if (zombieMode || e.isZombie) infectPlayer();
+            else { player.alive = false; endGame(false); }
           }
           for (let j = 0; j < entities.length; j++) {
             const o = entities[j];
@@ -3303,9 +3332,9 @@
 
       if (e.isCatcher && catchersActive) {
         const cDist = e.isZombie ? ZOMBIE_CATCH : CATCH_DIST;
-        if (!playAsCatcher && !playAsPurple && player.alive && !isHidden && !cheats.god && Math.hypot(e.x - px, e.z - pz) < cDist) {
-          player.alive = false;
-          endGame(false, zombieMode || e.isZombie ? 'Тебя заразили!' : null);
+        if (!playAsCatcher && !playAsPurple && !playAsZombie && player.alive && !isHidden && !cheats.god && Math.hypot(e.x - px, e.z - pz) < cDist) {
+          if (zombieMode || e.isZombie) infectPlayer();
+          else { player.alive = false; endGame(false); }
         }
         for (let j = 0; j < entities.length; j++) {
           const o = entities[j];
@@ -3450,7 +3479,7 @@
     const m = Math.floor(timeLeft / 60);
     const s = Math.floor(timeLeft % 60);
     document.getElementById('timerVal').textContent = m + ':' + (s < 10 ? '0' : '') + s;
-    let cg = player.alive ? 1 : 0, cc = 0, cp = 0;
+    let cg = player.alive && !playAsZombie ? 1 : 0, cc = 0, cp = 0;
     for (let i = 0; i < entities.length; i++) {
       const o = entities[i];
       if (!o.alive) continue;
@@ -3464,14 +3493,14 @@
       if (entities[i].alive && entities[i].isBorder) cy++;
     }
     if (zombieMode) {
-      let cz = 0;
+      let cz = playAsZombie && player.alive ? 1 : 0;
       for (let i = 0; i < entities.length; i++) {
         if (entities[i].alive && entities[i].isZombie) cz++;
       }
       document.getElementById('counters').innerHTML =
         '<div style="color:#4ade80">● ЖИВЫЕ ' + cg + '</div>' +
         '<div style="color:#84cc16">● ЗОМБИ ' + cz + '</div>';
-      document.getElementById('purpleLabel').textContent = 'РЕЖИМ ЗОМБИ';
+      document.getElementById('purpleLabel').textContent = playAsZombie ? 'ТЫ ЗОМБИ — ЗАРАЖАЙ!' : 'РЕЖИМ ЗОМБИ';
     } else {
       document.getElementById('counters').innerHTML =
         '<div style="color:#4ade80">● ЗЕЛЁНЫЕ ' + cg + '</div>' +
@@ -3485,7 +3514,10 @@
       else pl.textContent = 'ФИОЛЕТОВЫЕ АКТИВНЫ';
     }
 
-    if (playAsPurple) {
+    if (playAsZombie) {
+      document.getElementById('statusVal').textContent = player.alive ? 'ЗОМБИ' : 'МЁРТВ';
+      document.getElementById('statusVal').style.color = player.alive ? '#84cc16' : '#aaa';
+    } else if (playAsPurple) {
       document.getElementById('statusVal').textContent = player.alive ? 'ФИОЛЕТ.' : 'МЁРТВ';
       document.getElementById('statusVal').style.color = player.alive ? '#c084fc' : '#aaa';
     } else if (playAsCatcher) {
@@ -3608,7 +3640,11 @@
         txt.innerHTML = 'ЛОВЕЦ ПРОИГРАЛ<br><span style="font-size:14px;opacity:0.8">' + (why || 'Выживальщики ускользнули.') + '</span>';
       }
     } else if (zombieMode) {
-      if (survived) {
+      if (playAsZombie && survived) {
+        txt.innerHTML = 'ТЫ ЗАРАЗИЛ ВСЕХ!<br><span style="font-size:14px;opacity:0.8">Орда победила.</span>';
+      } else if (playAsZombie) {
+        txt.innerHTML = 'ЗОМБИ ПРОИГРАЛИ<br><span style="font-size:14px;opacity:0.8">Тебя остановили.</span>';
+      } else if (survived) {
         txt.innerHTML = 'ТЫ ВЫЖИЛ СРЕДИ ЗОМБИ!<br><span style="font-size:14px;opacity:0.8">' + (why || 'Рассвет. Орда не догнала.') + '</span>';
       } else {
         txt.innerHTML = 'ЗАРАЖЁН<br><span style="font-size:14px;opacity:0.8">' + (why || 'Тебя укусили.') + '</span>';
@@ -3689,6 +3725,7 @@
     entities = [];
     spawnEntities();
 
+    playAsZombie = false;
     player = { x: 0, z: 0, yaw: 0, pitch: 0, stamina: 1, sprintCd: 0, sprinting: false, alive: true };
     if (playAsCatcher) { player.x = 0; player.z = -38; }
     clearHuntArrows();
@@ -3813,6 +3850,7 @@
     const ct = document.getElementById('catcherToggle');
     const pt = document.getElementById('purpleToggle');
     // зомби — только за зелёного
+    playAsZombie = false;
     playAsPurple = !zombieMode && !!(pt && pt.checked);
     playAsCatcher = !zombieMode && !playAsPurple && !!(ct && ct.checked);
     flashlightOn = false;
