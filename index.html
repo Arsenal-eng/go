@@ -290,7 +290,7 @@
       <div class="ct">ЧИТЫ</div>
       <div id="cheatAuth">
         <div style="font-size:13px;opacity:0.85;margin-bottom:10px;text-align:center">Введите пароль</div>
-        <input id="cheatPass" type="password" inputmode="numeric" placeholder="••••••••"
+        <input id="cheatPass" type="password" inputmode="text" autocomplete="off" placeholder="••••••••"
           style="width:100%;padding:12px;border-radius:10px;border:2px solid #ffd36a;background:#0e1016;color:#fff;font-size:16px;text-align:center;margin-bottom:8px;outline:none" />
         <div id="cheatPassErr" style="display:none;color:#f87171;font-size:12px;text-align:center;margin-bottom:8px">Неверный пароль</div>
         <button id="cheatPassOk" style="width:100%;padding:12px;border:0;border-radius:10px;background:#ffd36a;color:#1a1300;font-weight:800;font-size:14px">ВОЙТИ</button>
@@ -1422,7 +1422,8 @@
       // касательная реки: dx/dz ≈ 0.4*cos(...)
       const slope = 0.4 * Math.cos(b / 30 + 0.5);
       // мост поперёк течения (перпендикуляр к (slope,1))
-      const yaw = Math.atan2(1, -slope);
+      // длинная ось бокса по X → должна идти ПОПЕРЁК реки (не вдоль берега)
+      const yaw = Math.atan2(slope, 1);
       const g = new THREE.Group();
       // настил
       const deck = new THREE.Mesh(new THREE.BoxGeometry(12, 0.28, 5.0), bridgeMat);
@@ -1786,16 +1787,17 @@
       entities.push(e);
     }
 
-    // Ловцы стартуют сзади / дальше по одной стороне (за "линией")
-    for (let i = 0; i < 10; i++) {
+    // Ловцы стартуют сзади / по дуге (всего 25)
+    const CATCHER_N = 25;
+    for (let i = 0; i < CATCHER_N; i++) {
       const e = {
         mesh: createStickman(true),
         isCatcher: true,
-        sector: i * Math.PI * 2 / 10,
+        sector: i * Math.PI * 2 / CATCHER_N,
         huntKey: null,
-        x: Math.cos(-Math.PI + (i + 0.5) * Math.PI / 10) * (60 + (i % 3) * 10),
-        z: Math.sin(-Math.PI + (i + 0.5) * Math.PI / 10) * (60 + (i % 3) * 10),   // сзади по Z
-        yaw: 0,                       // смотрят в сторону выживальщиков
+        x: Math.cos(-Math.PI + (i + 0.5) * Math.PI / CATCHER_N) * (55 + (i % 4) * 9),
+        z: Math.sin(-Math.PI + (i + 0.5) * Math.PI / CATCHER_N) * (55 + (i % 4) * 9),
+        yaw: 0,
         stamina: 1,
         sprintCd: 0,
         sprinting: false,
@@ -2681,13 +2683,19 @@
             if (d < nearFear) nearFear = d;
           }
         };
-        if (player.alive) fear(px, pz);
+        // фиолетовые боятся зелёных; игрока-ловца не боятся, а охотятся
+        if (player.alive && !playAsCatcher) fear(px, pz);
         for (let j = 0; j < entities.length; j++) {
           const o = entities[j];
           if (o.isCatcher || o.isPurple || !o.alive) continue;
           fear(o.x, o.z);
         }
         let dx = 0, dz = 0;
+        // в режиме ловца игрок — тоже добыча фиолетовых
+        if (playAsCatcher && player.alive) {
+          const d = Math.hypot(e.x - px, e.z - pz);
+          if (d < td2 && d < 140) { td2 = d; tgt = { x: px, z: pz }; }
+        }
         if (tgt) {
           dx = (tgt.x - e.x) / td2;
           dz = (tgt.z - e.z) / td2;
@@ -2878,8 +2886,8 @@
           }
           e.x += (fx / fd) * speed * dt;
           e.z += (fz / fd) * speed * dt;
-        } else if (e.follower && player.alive) {
-          // «хвостик» — держится рядом с игроком
+        } else if (e.follower && player.alive && !playAsCatcher) {
+          // «хвостик» — только в режиме выживальщика; за ловцом не бегут
           const fdx = px - e.x, fdz = pz - e.z;
           const fdist = Math.hypot(fdx, fdz) || 1;
           if (fdist > 4) {
@@ -2919,6 +2927,7 @@
                 const ca = entities[k];
                 if (ca.isCatcher) md = Math.min(md, Math.hypot(ca.x - cx, ca.z - cz));
               }
+              if (playAsCatcher && player.alive) md = Math.min(md, Math.hypot(px - cx, pz - cz));
               const sc = md - 0.3 * Math.hypot(cx - e.x, cz - e.z) + Math.random() * 10;
               if (sc > bestS) { bestS = sc; e.targetX = cx; e.targetZ = cz; }
             }
@@ -2936,6 +2945,7 @@
                   const ca = entities[k];
                   if (ca.isCatcher && ca.alive) md = Math.min(md, Math.hypot(ca.x - cx, ca.z - cz));
                 }
+                if (playAsCatcher && player.alive) md = Math.min(md, Math.hypot(px - cx, pz - cz));
                 const sc = md - 0.2 * Math.hypot(cx - e.x, cz - e.z);
                 if (sc > bs) { bs = sc; e.targetX = cx; e.targetZ = cz; }
               }
@@ -3428,7 +3438,7 @@
       r.querySelector('b').textContent = cheats[k] ? 'ВКЛ' : 'ВЫКЛ';
     });
   }
-  const CHEAT_PASS = '14886969';
+  const CHEAT_PASS = 'LAPTEV-GAY';
   let cheatsUnlocked = false;
   function openCheatPanel() {
     cheatOpen = true;
