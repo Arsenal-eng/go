@@ -270,6 +270,10 @@
     <span><b>MAX</b> — густая растительность</span>
   </label>
   <label style="margin-top:8px;display:flex;align-items:center;gap:10px;font-size:14px;cursor:pointer;user-select:none;-webkit-user-select:none">
+    <input id="expMapToggle" type="checkbox" style="width:20px;height:20px;accent-color:#86efac" />
+    <span><b>Эксп. карта</b> — рисовые поля / холмы</span>
+  </label>
+  <label style="margin-top:8px;display:flex;align-items:center;gap:10px;font-size:14px;cursor:pointer;user-select:none;-webkit-user-select:none">
     <input id="catcherToggle" type="checkbox" style="width:20px;height:20px;accent-color:#f87171" />
     <span><b>За ловца</b> — жди 20с, потом охота</span>
   </label>
@@ -407,6 +411,7 @@
   const ARENA_START = MAP_SIZE * 0.98;
   const PLAY_LIM = ARENA_START - 2; // внутри барьера; снаружи ничего не ставим
   let maxMode = false;
+  let experimentalMap = false;
   function inArena(x, z) {
     return Math.abs(x) <= PLAY_LIM && Math.abs(z) <= PLAY_LIM;
   }
@@ -422,9 +427,27 @@
 
   // ===== РЕКА =====
   const BRIDGES = [-150, -96, -48, 0, 48, 96, 150];   // z-координаты мостов
-  function riverX(z) { return 92 + 12 * Math.sin(z / 30 + 0.5); }
-  // Рельеф парка: холмы + русло реки ниже нуля
+  function riverX(z) {
+    if (experimentalMap) return 40 * Math.sin(z / 55) + 20 * Math.sin(z / 90 + 1);
+    return 92 + 12 * Math.sin(z / 30 + 0.5);
+  }
+  // Рельеф: парк или экспериментальные рисовые террасы
   function terrainHeight(x, z) {
+    if (experimentalMap) {
+      // только большие водянистые холмы — без реки/террас-каналов
+      let h =
+        Math.sin(x * 0.01) * Math.cos(z * 0.0085) * 8.5 +
+        Math.sin(x * 0.0055 + z * 0.007) * 6.0 +
+        Math.cos(z * 0.012 + 0.8) * 4.0 +
+        Math.sin((x + z * 0.85) * 0.0038) * 2.8 +
+        Math.sin(x * 0.02 - z * 0.015) * 1.2;
+      // низины чуть ниже — «затопленные» чаши между холмами
+      const bowl = Math.sin(x * 0.018) * Math.sin(z * 0.016);
+      if (bowl < -0.25) h -= (-bowl - 0.25) * 3.5;
+      const d = Math.hypot(x, z);
+      if (d < 18) h = h * (d / 18) * 0.5;
+      return h;
+    }
     const rx = riverX(z);
     const dw = Math.abs(x - rx);
     if (dw < 5.2) {
@@ -472,12 +495,21 @@
   // на воде стоим на поверхности, не проваливаемся на дно
   function groundY(x, z) {
     const h = sampleHeight(x, z);
+    if (experimentalMap) {
+      // в низинах ходим по «воде»
+      if (h < 0.4) return Math.max(h, Math.min(0.55, h + 0.12));
+      return h;
+    }
     if (inWater(x, z, 0.2)) return Math.max(h, -0.4);
     return h;
   }
 
   function inWater(x, z, m) {
     m = m || 0;
+    if (experimentalMap) {
+      // на рисовых холмах вода — в низинах
+      return terrainHeight(x, z) < 0.4 + m * 0.2;
+    }
     if (Math.abs(x - riverX(z)) >= 3.5 + m) return false;
     return m > 0 || !BRIDGES.some(function(b) { return Math.abs(z - b) < 3.2; });
   }
@@ -589,17 +621,19 @@
     camera.add(personalLight);
 
     // Фонарик — сильный яркий луч, большая дальность
-    flashLight = new THREE.SpotLight(0xfff6e0, 0, 100, Math.PI / 6.5, 0.3, 0.7);
+    flashLight = new THREE.SpotLight(0xfff6e0, 0, 110, Math.PI / 6.2, 0.28, 0.55);
     flashLight.position.set(0, 0, 0);
-    flashLight.target.position.set(0, 0, -1);
+    flashLight.target.position.set(0, -0.35, -1);
     camera.add(flashLight);
     camera.add(flashLight.target);
     scene.add(camera);
+    flashlightOn = false;
+    battery = FLASH_MAX;
 
     obstacles = [];
 
     // Ground с рельефом
-    const gSeg = 96;
+    const gSeg = experimentalMap ? 128 : 96;
     const groundGeo = new THREE.PlaneGeometry(MAP_SIZE * 2.2, MAP_SIZE * 2.2, gSeg, gSeg);
     groundGeo.rotateX(-Math.PI / 2);
     {
@@ -610,11 +644,19 @@
         const z = pos.getZ(i);
         const y = terrainHeight(x, z);
         pos.setY(i, y);
-        // цвет: дно реки темно-сине-зелёное, холмы светлее, низины темнее
-        let r = 0.08, g = 0.14, b = 0.08;
-        if (y < -0.2) { r = 0.05; g = 0.1; b = 0.12; }
-        else if (y > 0.8) { r = 0.12; g = 0.2; b = 0.1; }
-        else if (y > 0.2) { r = 0.1; g = 0.17; b = 0.09; }
+        let r, g, b;
+        if (experimentalMap) {
+          // водянистые холмы: низины — вода, склоны — мокрый ил, вершины — сырая земля
+          if (y < 0.35) { r = 0.06; g = 0.14; b = 0.2; }
+          else if (y < 1.5) { r = 0.08; g = 0.2; b = 0.16; }
+          else if (y < 4) { r = 0.1; g = 0.26; b = 0.14; }
+          else { r = 0.14; g = 0.24; b = 0.12; }
+        } else {
+          r = 0.08; g = 0.14; b = 0.08;
+          if (y < -0.2) { r = 0.05; g = 0.1; b = 0.12; }
+          else if (y > 0.8) { r = 0.12; g = 0.2; b = 0.1; }
+          else if (y > 0.2) { r = 0.1; g = 0.17; b = 0.09; }
+        }
         colors[i * 3] = r; colors[i * 3 + 1] = g; colors[i * 3 + 2] = b;
       }
       pos.needsUpdate = true;
@@ -626,151 +668,159 @@
     scene.add(ground);
     buildHeightMap();
 
-    // Центральная площадь
-    const plaza = new THREE.Mesh(
-      new THREE.CircleGeometry(10, 20),
-      new THREE.MeshLambertMaterial({ color: 0x2a2a24, flatShading: true })
-    );
-    plaza.rotation.x = -Math.PI / 2;
-    plaza.position.y = 0.02 + terrainHeight(0, 0);
-    scene.add(plaza);
-
-    // Аллеи по рельефу (сегменты, иначе одна плоскость «висит в небе»)
-    const pathMat = new THREE.MeshLambertMaterial({ color: 0x2c2c26, flatShading: true });
-    function addPath(w, len, cx, cz, rot) {
-      const segs = Math.max(6, Math.ceil(len / 3.5));
-      const geo = new THREE.PlaneGeometry(w, len, 1, segs);
-      geo.rotateX(-Math.PI / 2);
-      const cosR = Math.cos(rot || 0), sinR = Math.sin(rot || 0);
-      const pos = geo.attributes.position;
-      for (let i = 0; i < pos.count; i++) {
-        let lx = pos.getX(i), lz = pos.getZ(i);
-        const wx = cx + lx * cosR - lz * sinR;
-        const wz = cz + lx * sinR + lz * cosR;
-        pos.setX(i, wx);
-        pos.setZ(i, wz);
-        pos.setY(i, terrainHeight(wx, wz) + 0.04);
-      }
-      pos.needsUpdate = true;
-      geo.computeVertexNormals();
-      scene.add(new THREE.Mesh(geo, pathMat));
-    }
-    addPath(5.5, MAP_SIZE * 1.85, 0, 0, 0);           // главная N-S
-    addPath(MAP_SIZE * 1.85, 5.5, 0, 0, Math.PI / 2); // главная E-W (длина вдоль X)
-    addPath(3.2, 38, -18, 12, 0.35);
-    addPath(3.2, 32, 20, -10, -0.4);
-    addPath(3.0, 28, -8, 22, Math.PI / 2 + 0.15);
-    addPath(3.0, 24, 12, -24, Math.PI / 2 - 0.2);
-    addPath(3.0, 22, 28, 8, 0.6);
-    addPath(3.0, 20, -26, -14, -0.5);
-
-    // Технические здания
-    createBuilding(-28, -26, 7, 5, 3.2);   // хозблок
-    createBuilding(30, -22, 6, 6, 2.8);    // насосная
-    createBuilding(-32, 24, 8, 4.5, 3.5);  // склад
-    createBuilding(26, 28, 5.5, 5.5, 2.6); // будка охраны
-    createBuilding(0, 34, 9, 4, 2.4);      // туалетный блок
-
-    createBuilding(-124, -92, 8, 5, 3.0, true);
-    createBuilding(120, 100, 6, 6, 2.8, true);
-    createBuilding(-128, 104, 7, 5, 3.2, true);
-    createBuilding(28, -132, 6, 4.5, 2.6, true);
-    createBuilding(-90, 20, 7, 5, 3.0, true);
-    createBuilding(-150, -20, 6, 6, 2.8, true);
-    createBuilding(-60, -120, 8, 5, 3.2, true);
-    createBuilding(60, -100, 6, 4.5, 2.6, true);
-    createBuilding(150, 60, 7, 5, 3.0, true);
-    createBuilding(110, -40, 6, 6, 2.8, true);
-    createBuilding(-100, 110, 8, 4.5, 3.2, true);
-    createBuilding(0, 130, 9, 4, 2.4, true);
-
-    // Деревья равномернее: сетка с шумом + редкие рощи (без «сто в куче»)
-    const treeMinDist = 7.5;
-    function tryTree(tx, tz) {
-      if (!inArena(tx, tz)) return false;
-      if (Math.hypot(tx, tz) < 16) return false;
-      if (inWater(tx, tz, 2.5)) return false;
-      for (let k = 0; k < treeData.length; k++) {
-        const t = treeData[k];
-        const dx = t.x - tx, dz = t.z - tz;
-        if (dx * dx + dz * dz < treeMinDist * treeMinDist) return false;
-      }
-      createTree(tx, tz);
-      return true;
-    }
-    // сетка только внутри арены
-    const gridStep = maxMode ? 7.5 : 11;
-    const fillChance = maxMode ? 0.9 : 0.72;
-    for (let gx = -PLAY_LIM; gx < PLAY_LIM; gx += gridStep) {
-      for (let gz = -PLAY_LIM; gz < PLAY_LIM; gz += gridStep) {
-        const tx = gx + (Math.random() - 0.5) * (gridStep * 0.7);
-        const tz = gz + (Math.random() - 0.5) * (gridStep * 0.7);
-        if (Math.random() < fillChance) tryTree(tx, tz);
-      }
-    }
-    // небольшие рощи
-    const groves = [
-      [-40, -30], [45, -25], [-35, 40], [50, 45], [-90, -70], [95, -80],
-      [-100, 70], [110, 100], [0, -90], [-80, 20], [70, -50], [30, 100]
-    ];
-    groves.forEach(function(g) {
-      if (!inArena(g[0], g[1])) return;
-      const nGrove = maxMode ? 14 : 8;
-      for (let i = 0; i < nGrove; i++) {
-        const a = Math.random() * Math.PI * 2;
-        const d = 3 + Math.random() * 10;
-        tryTree(g[0] + Math.cos(a) * d, g[1] + Math.sin(a) * d);
-      }
-    });
-
-    // Фонари вдоль главных аллей
-    for (let i = -6; i <= 6; i++) {
-      if (Math.abs(i) < 1) continue;
-      createLamp(i * 28, 4);
-      createLamp(i * 28, -4);
-      createLamp(4, i * 28);
-      createLamp(-4, i * 28);
-    }
-
-    // Скамейки вокруг площади
-    for (let i = 0; i < 10; i++) {
-      const angle = (i / 10) * Math.PI * 2;
-      createBench(Math.cos(angle) * 12.5, Math.sin(angle) * 12.5);
-    }
-
-    // Большие кусты (можно прятаться)
     hideSpots = [];
-    const bushPositions = [
-      [-14, -20], [16, -18], [-18, 14], [18, 16],
-      [-8, 26], [10, -28], [-30, -8], [32, 6],
-      [4, 20], [-22, -28], [24, 22], [-6, -12]
-    ];
-    bushPositions.forEach(p => createBush(p[0], p[1]));
+    treeData = [];
+    binData = [];
+    bushBlobs = [];
 
-    // Мусорки
-    const binPositions = [
-      [8, 8], [-9, 7], [7, -9], [-8, -8],
-      [20, 4], [-18, -5], [5, 22], [-4, -24],
-      [28, -12], [-26, 12]
-    ];
-    binPositions.forEach(p => createTrashBin(p[0], p[1]));
+    if (!experimentalMap) {
+      // Центральная площадь
+      const plaza = new THREE.Mesh(
+        new THREE.CircleGeometry(10, 20),
+        new THREE.MeshLambertMaterial({ color: 0x2a2a24, flatShading: true })
+      );
+      plaza.rotation.x = -Math.PI / 2;
+      plaza.position.y = 0.02 + terrainHeight(0, 0);
+      scene.add(plaza);
 
-    // Дополнительные кусты и мусорки по всей большой карте
-    const extraBush = maxMode ? 180 : 100;
-    for (let i = 0; i < extraBush; i++) { const sp = freeSpot(maxMode ? 6 : 9); if (sp) createBush(sp[0], sp[1]); }
-    for (let i = 0; i < 40; i++) { const sp = freeSpot(5); if (sp) createTrashBin(sp[0], sp[1]); }
+      // Аллеи по рельефу
+      const pathMat = new THREE.MeshLambertMaterial({ color: 0x2c2c26, flatShading: true });
+      function addPath(w, len, cx, cz, rot) {
+        const segs = Math.max(6, Math.ceil(len / 3.5));
+        const geo = new THREE.PlaneGeometry(w, len, 1, segs);
+        geo.rotateX(-Math.PI / 2);
+        const cosR = Math.cos(rot || 0), sinR = Math.sin(rot || 0);
+        const pos = geo.attributes.position;
+        for (let i = 0; i < pos.count; i++) {
+          let lx = pos.getX(i), lz = pos.getZ(i);
+          const wx = cx + lx * cosR - lz * sinR;
+          const wz = cz + lx * sinR + lz * cosR;
+          pos.setX(i, wx);
+          pos.setZ(i, wz);
+          pos.setY(i, terrainHeight(wx, wz) + 0.04);
+        }
+        pos.needsUpdate = true;
+        geo.computeVertexNormals();
+        scene.add(new THREE.Mesh(geo, pathMat));
+      }
+      addPath(5.5, MAP_SIZE * 1.85, 0, 0, 0);
+      addPath(MAP_SIZE * 1.85, 5.5, 0, 0, Math.PI / 2);
+      addPath(3.2, 38, -18, 12, 0.35);
+      addPath(3.2, 32, 20, -10, -0.4);
+      addPath(3.0, 28, -8, 22, Math.PI / 2 + 0.15);
+      addPath(3.0, 24, 12, -24, Math.PI / 2 - 0.2);
+      addPath(3.0, 22, 28, 8, 0.6);
+      addPath(3.0, 20, -26, -14, -0.5);
 
-    // Забор по периметру (больше)
+      createBuilding(-28, -26, 7, 5, 3.2);
+      createBuilding(30, -22, 6, 6, 2.8);
+      createBuilding(-32, 24, 8, 4.5, 3.5);
+      createBuilding(26, 28, 5.5, 5.5, 2.6);
+      createBuilding(0, 34, 9, 4, 2.4);
+      createBuilding(-124, -92, 8, 5, 3.0, true);
+      createBuilding(120, 100, 6, 6, 2.8, true);
+      createBuilding(-128, 104, 7, 5, 3.2, true);
+      createBuilding(28, -132, 6, 4.5, 2.6, true);
+      createBuilding(-90, 20, 7, 5, 3.0, true);
+      createBuilding(-150, -20, 6, 6, 2.8, true);
+      createBuilding(-60, -120, 8, 5, 3.2, true);
+      createBuilding(60, -100, 6, 4.5, 2.6, true);
+      createBuilding(150, 60, 7, 5, 3.0, true);
+      createBuilding(110, -40, 6, 6, 2.8, true);
+      createBuilding(-100, 110, 8, 4.5, 3.2, true);
+      createBuilding(0, 130, 9, 4, 2.4, true);
+
+      const treeMinDist = 7.5;
+      function tryTree(tx, tz) {
+        if (!inArena(tx, tz)) return false;
+        if (Math.hypot(tx, tz) < 16) return false;
+        if (inWater(tx, tz, 2.5)) return false;
+        for (let k = 0; k < treeData.length; k++) {
+          const t = treeData[k];
+          const dx = t.x - tx, dz = t.z - tz;
+          if (dx * dx + dz * dz < treeMinDist * treeMinDist) return false;
+        }
+        createTree(tx, tz);
+        return true;
+      }
+      const gridStep = maxMode ? 7.5 : 11;
+      const fillChance = maxMode ? 0.9 : 0.72;
+      for (let gx = -PLAY_LIM; gx < PLAY_LIM; gx += gridStep) {
+        for (let gz = -PLAY_LIM; gz < PLAY_LIM; gz += gridStep) {
+          const tx = gx + (Math.random() - 0.5) * (gridStep * 0.7);
+          const tz = gz + (Math.random() - 0.5) * (gridStep * 0.7);
+          if (Math.random() < fillChance) tryTree(tx, tz);
+        }
+      }
+      const groves = [
+        [-40, -30], [45, -25], [-35, 40], [50, 45], [-90, -70], [95, -80],
+        [-100, 70], [110, 100], [0, -90], [-80, 20], [70, -50], [30, 100]
+      ];
+      groves.forEach(function(g) {
+        if (!inArena(g[0], g[1])) return;
+        const nGrove = maxMode ? 14 : 8;
+        for (let i = 0; i < nGrove; i++) {
+          const a = Math.random() * Math.PI * 2;
+          const d = 3 + Math.random() * 10;
+          tryTree(g[0] + Math.cos(a) * d, g[1] + Math.sin(a) * d);
+        }
+      });
+
+      for (let i = -6; i <= 6; i++) {
+        if (Math.abs(i) < 1) continue;
+        createLamp(i * 28, 4);
+        createLamp(i * 28, -4);
+        createLamp(4, i * 28);
+        createLamp(-4, i * 28);
+      }
+      for (let i = 0; i < 10; i++) {
+        const angle = (i / 10) * Math.PI * 2;
+        createBench(Math.cos(angle) * 12.5, Math.sin(angle) * 12.5);
+      }
+      const bushPositions = [
+        [-14, -20], [16, -18], [-18, 14], [18, 16],
+        [-8, 26], [10, -28], [-30, -8], [32, 6],
+        [4, 20], [-22, -28], [24, 22], [-6, -12]
+      ];
+      bushPositions.forEach(p => createBush(p[0], p[1]));
+      const binPositions = [
+        [8, 8], [-9, 7], [7, -9], [-8, -8],
+        [20, 4], [-18, -5], [5, 22], [-4, -24],
+        [28, -12], [-26, 12]
+      ];
+      binPositions.forEach(p => createTrashBin(p[0], p[1]));
+      const extraBush = maxMode ? 180 : 100;
+      for (let i = 0; i < extraBush; i++) { const sp = freeSpot(maxMode ? 6 : 9); if (sp) createBush(sp[0], sp[1]); }
+      for (let i = 0; i < 40; i++) { const sp = freeSpot(5); if (sp) createTrashBin(sp[0], sp[1]); }
+    }
+
+    // Забор по периметру
     createFence();
 
     spawnEntities();
-    buildTrees();
-    buildBushes();
-    buildBins();
-    buildFlora();
-    buildRiver();
-    buildDetails();
-    // всё за барьером — выкидываем
+    if (!experimentalMap) {
+      buildTrees();
+      buildBushes();
+      buildBins();
+      buildFlora();
+      buildRiver();
+      buildDetails();
+    } else {
+      // лёгкая «водяная» плёнка в низинах рисовых холмов
+      const waterGeo = new THREE.PlaneGeometry(MAP_SIZE * 2.1, MAP_SIZE * 2.1, 48, 48);
+      waterGeo.rotateX(-Math.PI / 2);
+      const wpos = waterGeo.attributes.position;
+      for (let i = 0; i < wpos.count; i++) {
+        const x = wpos.getX(i), z = wpos.getZ(i);
+        const h = terrainHeight(x, z);
+        wpos.setY(i, Math.min(h + 0.08, 0.55));
+      }
+      wpos.needsUpdate = true;
+      waterGeo.computeVertexNormals();
+      scene.add(new THREE.Mesh(waterGeo, new THREE.MeshBasicMaterial({
+        color: 0x1a3a48, transparent: true, opacity: 0.45, depthWrite: false
+      })));
+    }
     obstacles = obstacles.filter(function(o) { return inArena(o.x, o.z); });
     hideSpots = hideSpots.filter(function(h) { return inArena(h.x, h.z); });
     treeData = treeData.filter(function(t) { return inArena(t.x, t.z); });
@@ -1989,13 +2039,24 @@
       sprintBtn.classList.remove('active');
     });
 
+    function toggleFlashlight() {
+      if (battery <= 0.05) {
+        flashlightOn = false;
+        if (flashLight) flashLight.intensity = 0;
+        flashBtn.classList.remove('flash-on');
+        return;
+      }
+      flashlightOn = !flashlightOn;
+      flashBtn.classList.toggle('flash-on', flashlightOn);
+      if (flashLight) {
+        if (!flashlightOn) flashLight.intensity = 0;
+        else flashLight.intensity = playAsPurple ? 14 : 40;
+      }
+    }
     flashBtn.addEventListener('pointerdown', function(e) {
       e.preventDefault();
-      if (battery > 0) {
-        flashlightOn = !flashlightOn;
-        flashBtn.classList.toggle('flash-on', flashlightOn);
-        flashLight.intensity = flashlightOn ? 20 : 0;
-      }
+      e.stopPropagation();
+      toggleFlashlight();
     }, { passive: false });
 
     const superBtnEl = document.getElementById('superBtn');
@@ -2034,11 +2095,7 @@
       if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') sprintPressed = true;
       if (e.code === 'KeyE') useSuper();
       if (e.code === 'KeyF') {
-        if (battery > 0) {
-          flashlightOn = !flashlightOn;
-          flashBtn.classList.toggle('flash-on', flashlightOn);
-          flashLight.intensity = flashlightOn ? 20 : 0;
-        }
+        toggleFlashlight();
       }
       if (e.code === 'KeyC' || e.code === 'KeyH') {
         hidePressed = true;
@@ -3585,13 +3642,23 @@
   function startGame() {
     const mt = document.getElementById('maxToggle');
     maxMode = !!(mt && mt.checked);
+    const et = document.getElementById('expMapToggle');
+    experimentalMap = !!(et && et.checked);
     const ct = document.getElementById('catcherToggle');
     const pt = document.getElementById('purpleToggle');
     playAsPurple = !!(pt && pt.checked);
     playAsCatcher = !playAsPurple && !!(ct && ct.checked);
+    // сброс фонаря на каждый старт
+    flashlightOn = false;
+    battery = FLASH_MAX;
     document.getElementById('startScreen').style.display = 'none';
     document.getElementById('ui').style.display = 'block';
     init();
+    flashlightOn = false;
+    battery = FLASH_MAX;
+    if (flashLight) flashLight.intensity = 0;
+    const fb = document.getElementById('flashBtn');
+    if (fb) fb.classList.remove('flash-on');
     if (playAsPurple) applyPurpleMidgame();
     gameActive = true;
   }
