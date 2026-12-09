@@ -175,14 +175,16 @@
   
   #startScreen {
     position: absolute; inset: 0; background: #0a0a12;
-    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    display: flex; flex-direction: column; align-items: center; justify-content: flex-start;
     z-index: 50; color: #e8e8ff; text-align: center;
-    padding: max(10px, env(safe-area-inset-top, 10px)) 16px max(12px, env(safe-area-inset-bottom, 12px));
-    overflow-y: auto; -webkit-overflow-scrolling: touch;
+    padding: max(18px, env(safe-area-inset-top, 18px)) 16px max(18px, env(safe-area-inset-bottom, 18px));
+    overflow-x: hidden; overflow-y: auto; -webkit-overflow-scrolling: touch;
+    overscroll-behavior-y: contain; touch-action: pan-y;
     box-sizing: border-box;
   }
-  #startScreen h1 { font-size: 26px; margin: 0 0 8px; flex-shrink: 0; }
-  #startScreen p { font-size: 15px; opacity: 0.85; max-width: 320px; line-height: 1.4; margin: 0 0 4px; flex-shrink: 0; }
+  #startScreen > * { flex: 0 0 auto; }
+  #startScreen h1 { font-size: clamp(25px, 5vw, 34px); margin: 4px 0 10px; }
+  #startScreen p { font-size: 15px; opacity: 0.85; max-width: 440px; line-height: 1.4; margin: 0 0 5px; }
   #startScreen label { flex-shrink: 0; }
   #startBtn {
     margin-top: 14px; padding: 14px 40px; font-size: 17px; font-weight: 700;
@@ -191,7 +193,7 @@
   }
   #startBtn:active { transform: scale(0.96); }
   @media (orientation: landscape) and (max-height: 500px) {
-    #startScreen { justify-content: flex-start; padding-top: 8px; }
+    #startScreen { justify-content: flex-start; padding-top: 10px; padding-bottom: 14px; }
     #startScreen h1 { font-size: 18px; margin-bottom: 4px; }
     #startScreen p { font-size: 12px; line-height: 1.25; margin-bottom: 2px; max-width: 90vw; }
     #startScreen label { font-size: 12px !important; margin-top: 4px !important; gap: 6px !important; }
@@ -268,45 +270,81 @@
     #cheatBtn.map-on { top: max(100px, calc(env(safe-area-inset-top, 6px) + 94px)); }
     #lookZone { width: 48%; height: 70%; }
   }
+
+    .menu-section {
+      margin-top: 16px; padding: 12px 13px;
+      border: 1px solid rgba(255,255,255,.13); border-radius: 14px;
+      background: rgba(255,255,255,.045); text-align: left;
+    }
+    .menu-section-title { margin-bottom: 4px; color: #a5b4fc; font-size: 12px; font-weight: 900; letter-spacing: 1.2px; }
+    .menu-section-hint { margin-bottom: 9px; color: rgba(255,255,255,.58); font-size: 11px; line-height: 1.35; }
+    .menu-option {
+      display: flex; align-items: center; gap: 10px; margin-top: 7px; padding: 8px 9px;
+      border-radius: 9px; background: rgba(0,0,0,.18); font-size: 13px; line-height: 1.35;
+      cursor: pointer; user-select: none; -webkit-user-select: none;
+    }
+    .menu-option input { flex: 0 0 19px; width: 19px; height: 19px; margin: 0; accent-color: #4ade80; }
+    .menu-option span { flex: 1; }
+
 </style>
 </head>
 <body>
 
 <div id="startScreen">
   <h1>Stickman Night Park</h1>
+  <p><b>Ночной survival-хоррор с прятками и заражением.</b></p>
   <p>Ночной low-poly парк, раунд <b>5 минут</b>.</p>
   <p><b>~50</b> зелёных · <b>25</b> ловцов · жёлтые по краю · <b>3</b> фиолетовых</p>
   <p>Фонарик 3 мин · спринт · прятки в кустах/урнах · сужение арены</p>
   <p style="margin-top:10px;font-size:13px;opacity:0.65">Джойстик — ходить · правая зона — камера<br>Спринт · фонарь · ЗПМ · супер ↑</p>
-  <label style="margin-top:12px;display:flex;align-items:center;gap:10px;font-size:14px;cursor:pointer;user-select:none;-webkit-user-select:none">
-    <input id="maxToggle" type="checkbox" style="width:20px;height:20px;accent-color:#4ade80" />
-    <span><b>MAX</b> — густая растительность</span>
-  </label>
-  <label style="margin-top:8px;display:flex;align-items:center;gap:10px;font-size:14px;cursor:pointer;user-select:none;-webkit-user-select:none">
-    <input id="expMapToggle" type="checkbox" style="width:20px;height:20px;accent-color:#86efac" />
-    <span><b>Эксп. карта</b> — рисовые поля / холмы</span>
-  </label>
-  <label style="margin-top:8px;display:flex;align-items:center;gap:10px;font-size:14px;cursor:pointer;user-select:none;-webkit-user-select:none">
-    <input id="catcherToggle" type="checkbox" style="width:20px;height:20px;accent-color:#f87171" />
-    <span><b>За ловца</b> — жди 40с, потом охота</span>
-  </label>
-  <label style="margin-top:8px;display:flex;align-items:center;gap:10px;font-size:14px;cursor:pointer;user-select:none;-webkit-user-select:none">
-    <input id="purpleToggle" type="checkbox" style="width:20px;height:20px;accent-color:#a855f7" />
-    <span><b>За фиолетового</b> — старт в середине матча</span>
-  </label>
-  <label style="margin-top:8px;display:flex;align-items:center;gap:10px;font-size:14px;cursor:pointer;user-select:none;-webkit-user-select:none">
-    <input id="zombieToggle" type="checkbox" style="width:20px;height:20px;accent-color:#84cc16" />
-    <span><b>Зомби</b> — заражение, быстрые и опасные</span>
-  </label>
-  <label style="margin-top:8px;display:flex;align-items:center;gap:10px;font-size:14px;cursor:pointer;user-select:none;-webkit-user-select:none">
-    <input id="lightPlusToggle" type="checkbox" style="width:20px;height:20px;accent-color:#facc15" />
-    <span><b>light+</b> — свечение фонарей союзников и меньше тумана рядом</span>
-  </label>
-  <label style="margin-top:8px;display:flex;align-items:center;gap:10px;font-size:14px;cursor:pointer;user-select:none;-webkit-user-select:none">
-    <input id="pocoFlashToggle" type="checkbox" style="width:20px;height:20px;accent-color:#facc15" />
-    <span><b>фонарь poco</b> — бесконечный заряд и сверхмощный широкий луч</span>
-  </label>
+  <div class="menu-section">
+    <div class="menu-section-title">КАРТА</div>
+    <div class="menu-section-hint">Выбери только одну карту. Если ничего не отмечено — обычный парк.</div>
+    <label class="menu-option">
+      <input id="expMapToggle" type="checkbox" />
+      <span><b>Рисовые поля</b> — экспериментальная карта с холмами</span>
+    </label>
+    <label class="menu-option">
+      <input id="mallMapToggle" type="checkbox" />
+      <span><b>ТЦ</b> — огромный торговый центр с магазинами и галереями</span>
+    </label>
+  </div>
+
+  <div class="menu-section">
+    <div class="menu-section-title">РЕЖИМ ИГРЫ</div>
+    <div class="menu-section-hint">Выбери роль, за которую хочешь начать.</div>
+    <label class="menu-option">
+      <input id="catcherToggle" type="checkbox" />
+      <span><b>За ловца</b> — жди 40 секунд, потом охоться</span>
+    </label>
+    <label class="menu-option">
+      <input id="purpleToggle" type="checkbox" />
+      <span><b>За фиолетового</b> — старт в середине матча</span>
+    </label>
+    <label class="menu-option">
+      <input id="zombieToggle" type="checkbox" />
+      <span><b>Зомби</b> — заражение, быстрые и опасные</span>
+    </label>
+  </div>
+
+  <div class="menu-section">
+    <div class="menu-section-title">МОДИФИКАТОРЫ</div>
+    <div class="menu-section-hint">Дополнительные эффекты. Их можно сочетать.</div>
+    <label class="menu-option">
+      <input id="maxToggle" type="checkbox" />
+      <span><b>MAX</b> — густая растительность</span>
+    </label>
+    <label class="menu-option">
+      <input id="lightPlusToggle" type="checkbox" />
+      <span><b>light+</b> — свечение фонарей союзников и меньше тумана рядом</span>
+    </label>
+    <label class="menu-option">
+      <input id="pocoFlashToggle" type="checkbox" />
+      <span><b>Фонарь POCO</b> — бесконечный заряд и сверхмощный широкий луч</span>
+    </label>
+  </div>
   <button id="startBtn">НАЧАТЬ</button>
+  <p style="margin-top:8px;font-size:11px;opacity:.5">Прокрути меню вверх или вниз, чтобы увидеть все настройки.</p>
   <div id="loading">Загружаю движок...</div>
   <div id="errorBox"></div>
 </div>
@@ -443,6 +481,7 @@
   const PLAY_LIM = ARENA_START - 2; // внутри барьера; снаружи ничего не ставим
   let maxMode = false;
   let experimentalMap = false;
+  let mallMap = false;
   function inArena(x, z) {
     return Math.abs(x) <= PLAY_LIM && Math.abs(z) <= PLAY_LIM;
   }
@@ -459,11 +498,13 @@
   // ===== РЕКА =====
   const BRIDGES = [-150, -96, -48, 0, 48, 96, 150];   // z-координаты мостов
   function riverX(z) {
+    if (mallMap) return 9999;
     if (experimentalMap) return 40 * Math.sin(z / 55) + 20 * Math.sin(z / 90 + 1);
     return 92 + 12 * Math.sin(z / 30 + 0.5);
   }
   // Рельеф: парк или экспериментальные рисовые террасы
   function terrainHeight(x, z) {
+    if (mallMap) return 0;
     if (experimentalMap) {
       // только большие водянистые холмы — без реки/террас-каналов
       let h =
@@ -526,6 +567,7 @@
   // на воде стоим на поверхности, не проваливаемся на дно
   function groundY(x, z) {
     const h = sampleHeight(x, z);
+    if (mallMap) return false;
     if (experimentalMap) {
       // в низинах ходим по «воде»
       if (h < 0.4) return Math.max(h, Math.min(0.55, h + 0.12));
@@ -704,7 +746,7 @@
     binData = [];
     bushBlobs = [];
 
-    if (!experimentalMap) {
+    if (!experimentalMap && !mallMap) {
       // Центральная площадь
       const plaza = new THREE.Mesh(
         new THREE.CircleGeometry(10, 20),
@@ -825,11 +867,13 @@
       for (let i = 0; i < 40; i++) { const sp = freeSpot(5); if (sp) createTrashBin(sp[0], sp[1]); }
     }
 
+    if (mallMap) createMall();
+
     // Забор по периметру
     createFence();
 
     spawnEntities();
-    if (!experimentalMap) {
+    if (!experimentalMap && !mallMap) {
       buildTrees();
       buildBushes();
       buildBins();
@@ -1063,6 +1107,67 @@
     group.add(crate);
   }
 
+  function createMall() {
+    // Огромный одноэтажный ТЦ: открытая крыша, чтобы игрок видел пространство.
+    const mall = new THREE.Group();
+    const floorMat = new THREE.MeshLambertMaterial({ color: 0x777b82 });
+    const wallMat = new THREE.MeshLambertMaterial({ color: 0x9da4ad });
+    const glassMat = new THREE.MeshLambertMaterial({ color: 0x31566a, transparent: true, opacity: 0.62 });
+    const darkMat = new THREE.MeshLambertMaterial({ color: 0x252a32 });
+    const signMats = [0xff5d73, 0x4ca6ff, 0xffc857, 0x70d6a5, 0xc49bff].map(c => new THREE.MeshLambertMaterial({ color: c, emissive: c, emissiveIntensity: 0.16 }));
+    const floor = new THREE.Mesh(new THREE.BoxGeometry(174, 0.5, 142), floorMat);
+    floor.position.y = -0.28; mall.add(floor);
+    // наружные стены и фасадные витрины
+    function wall(x,z,w,d,h,mat) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w,h,d), mat || wallMat);
+      m.position.set(x,h/2,z); mall.add(m);
+      if (w < 100 && d < 100) obstacles.push({x:x,z:z,r:Math.max(w,d)*0.52});
+    }
+    wall(0,-71,174,1.2,9); wall(-87,0,1.2,142,9); wall(87,0,1.2,142,9);
+    wall(-52,71,70,1.2,9); wall(52,71,70,1.2,9);
+    // Входная стеклянная галерея
+    const glass = new THREE.Mesh(new THREE.BoxGeometry(34,6,0.35), glassMat); glass.position.set(0,3,70.2); mall.add(glass);
+    // центральный атриум и длинные коридоры
+    const atrium = new THREE.Mesh(new THREE.BoxGeometry(34,0.08,30), darkMat); atrium.position.set(0,0.02,0); mall.add(atrium);
+    // Магазинные блоки по обеим сторонам галереи
+    const rows = [-48,-25,25,48];
+    rows.forEach((z,ri) => {
+      for (let x=-68; x<=68; x+=34) {
+        if (Math.abs(x)<18 && Math.abs(z)<30) continue;
+        const w=24, d=13;
+        const shop = new THREE.Mesh(new THREE.BoxGeometry(w,5.2,d), wallMat);
+        shop.position.set(x,2.6,z); mall.add(shop);
+        // Витрина и яркая вывеска обращены к центральной галерее
+        const faceZ = z + (z<0 ? d/2+0.12 : -d/2-0.12);
+        const win = new THREE.Mesh(new THREE.BoxGeometry(w*0.72,2.5,0.18), glassMat);
+        win.position.set(x,1.8,faceZ); mall.add(win);
+        const sign = new THREE.Mesh(new THREE.BoxGeometry(w*0.72,0.8,0.35), signMats[(ri+Math.round((x+68)/34))%signMats.length]);
+        sign.position.set(x,4.7,faceZ); mall.add(sign);
+        obstacles.push({x:x,z:z,r:Math.max(w,d)*0.56});
+      }
+    });
+    // колонны, скамьи, островки и эскалаторы-декорации
+    for (let x=-75;x<=75;x+=25) for (let z=-62;z<=62;z+=31) {
+      if (Math.abs(x)<20 && Math.abs(z)<20) continue;
+      const col = new THREE.Mesh(new THREE.BoxGeometry(1.5,8,1.5), wallMat);
+      col.position.set(x,4,z); mall.add(col); obstacles.push({x,z,r:1.15});
+    }
+    [-1,1].forEach(side=>{
+      const escalator = new THREE.Mesh(new THREE.BoxGeometry(8,1.1,22), darkMat);
+      escalator.position.set(side*22,0.65,0); escalator.rotation.x=side*0.12; mall.add(escalator);
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(8.5,0.25,22), glassMat);
+      rail.position.set(side*22,1.45,0); rail.rotation.x=side*0.12; mall.add(rail);
+    });
+    // потолочные световые панели и указатели
+    for(let x=-60;x<=60;x+=30){
+      const panel=new THREE.Mesh(new THREE.BoxGeometry(18,0.25,3),new THREE.MeshBasicMaterial({color:0xffe6ad}));
+      panel.position.set(x,8.5,0); mall.add(panel);
+      const lamp=new THREE.PointLight(0xffdfad,0.65,28,2); lamp.position.set(x,7.8,0); mall.add(lamp);
+    }
+    const title = new THREE.Mesh(new THREE.BoxGeometry(26,3,0.7),signMats[1]); title.position.set(0,6.8,69.1); mall.add(title);
+    scene.add(mall);
+  }
+
   function createBuilding(x, z, w, d, h, noLight) {
     if (!inArena(x, z)) return;
     buildingPos.push([x, z]);
@@ -1191,8 +1296,9 @@
     // медленно сужается после форы до конца раунда
     const elapsed = ROUND_TIME - timeLeft;
     let target = ARENA_START;
-    if (elapsed > HEADSTART) {
-      const t = Math.min(1, (elapsed - HEADSTART) / Math.max(1, ROUND_TIME - HEADSTART));
+    const shrinkDelay = zombieMode ? 0 : HEADSTART;
+    if (elapsed > shrinkDelay) {
+      const t = Math.min(1, (elapsed - shrinkDelay) / Math.max(1, ROUND_TIME - shrinkDelay));
       // быстро в начале, медленно к концу
       const ease = 1 - Math.pow(1 - t, 2.4);
       target = ARENA_START + (ARENA_MIN - ARENA_START) * ease;
@@ -3549,7 +3655,7 @@
     }
 
     const hsLabel = document.getElementById('headstartLabel');
-    if (headstartLeft > 0 && gameActive) {
+    if (!zombieMode && headstartLeft > 0 && gameActive) {
       hsLabel.style.display = 'block';
       hsLabel.style.color = playAsCatcher ? '#f87171' : '#fbbf24';
       hsLabel.innerHTML = (playAsCatcher ? 'ЖДИ: ' : 'ФОРА: ') + '<span id="headstartVal">' + Math.ceil(headstartLeft) + '</span>с';
@@ -3681,12 +3787,18 @@
 
   function randomArenaPos() {
     const lim = arenaHalf - 4;
-    for (let t = 0; t < 30; t++) {
-      const x = (Math.random() * 2 - 1) * lim;
-      const z = (Math.random() * 2 - 1) * lim;
-      if (!inWater(x, z, 2)) return [x, z];
+    for (let t = 0; t < 60; t++) {
+      const x = mallMap ? (Math.random() * 2 - 1) * 76 : (Math.random() * 2 - 1) * lim;
+      const z = mallMap ? (Math.random() * 2 - 1) * 60 : (Math.random() * 2 - 1) * lim;
+      if (inWater(x, z, 2)) continue;
+      let blocked = false;
+      for (let i = 0; i < obstacles.length; i++) {
+        const o = obstacles[i];
+        if (Math.hypot(x - o.x, z - o.z) < o.r + 2.2) { blocked = true; break; }
+      }
+      if (!blocked) return [x, z];
     }
-    return [(Math.random() - 0.5) * lim, (Math.random() - 0.5) * lim];
+    return mallMap ? [0, 0] : [(Math.random() - 0.5) * lim, (Math.random() - 0.5) * lim];
   }
 
   // Режим «за фиолетового»: матч уже идёт
@@ -3756,7 +3868,7 @@
     flashlightOn = false;
     battery = FLASH_MAX;
     timeLeft = ROUND_TIME;
-    headstartLeft = HEADSTART;
+    headstartLeft = zombieMode ? 0 : HEADSTART;
     if (playAsPurple) applyPurpleMidgame();
     superCd = 0;
     superBoost = 0;
@@ -3803,6 +3915,8 @@
         timeLeft = 0;
         if (playAsPurple) endGame(false, 'Время вышло — ловцы устояли!');
         else if (playAsCatcher) endGame(false, 'Время вышло — выживальщики сбежали!');
+        else if (zombieMode && playAsZombie) endGame(false, 'Время вышло — выжившие продержались!');
+        else if (zombieMode) endGame(true, 'Время вышло — ты пережил орду!');
         else endGame(true);
       } else {
         updateArenaShrink();
@@ -3860,11 +3974,25 @@
     startGame();
   });
 
+  // Карта и стартовая роль взаимоисключающие: один выбор в каждой группе.
+  const expMapChoice = document.getElementById('expMapToggle');
+  const mallMapChoice = document.getElementById('mallMapToggle');
+  if (expMapChoice && mallMapChoice) {
+    expMapChoice.addEventListener('change', () => { if (expMapChoice.checked) mallMapChoice.checked = false; });
+    mallMapChoice.addEventListener('change', () => { if (mallMapChoice.checked) expMapChoice.checked = false; });
+  }
+  const roleChoices = ['catcherToggle', 'purpleToggle', 'zombieToggle'].map(id => document.getElementById(id)).filter(Boolean);
+  roleChoices.forEach(choice => choice.addEventListener('change', () => {
+    if (choice.checked) roleChoices.forEach(other => { if (other !== choice) other.checked = false; });
+  }));
+
   function startGame() {
     const mt = document.getElementById('maxToggle');
     maxMode = !!(mt && mt.checked);
     const et = document.getElementById('expMapToggle');
-    experimentalMap = !!(et && et.checked);
+    const mallToggle = document.getElementById('mallMapToggle');
+    mallMap = !!(mallToggle && mallToggle.checked);
+    experimentalMap = !mallMap && !!(et && et.checked);
     const zt = document.getElementById('zombieToggle');
     zombieMode = !!(zt && zt.checked);
     const lpt = document.getElementById('lightPlusToggle');
