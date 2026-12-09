@@ -99,11 +99,14 @@
     pointer-events: auto; z-index: 12;
   }
 
-  /* Красная виньетка + шум при приближении ловца */
+  /* Виньетка: красная (угроза) / зелёная (добыча у ловца) */
   #vignette {
     position: absolute; inset: 0; pointer-events: none; z-index: 8;
     background: radial-gradient(ellipse at center, transparent 22%, rgba(160,0,0,0.8) 100%);
-    opacity: 0; transition: opacity 0.15s;
+    opacity: 0; transition: opacity 0.15s, background 0.2s;
+  }
+  #vignette.hunt {
+    background: radial-gradient(ellipse at center, transparent 18%, rgba(20,160,40,0.75) 100%);
   }
   #noise {
     position: absolute; inset: 0; pointer-events: none; z-index: 9;
@@ -266,6 +269,10 @@
     <input id="maxToggle" type="checkbox" style="width:20px;height:20px;accent-color:#4ade80" />
     <span><b>MAX</b> — густая растительность</span>
   </label>
+  <label style="margin-top:10px;display:flex;align-items:center;gap:10px;font-size:15px;cursor:pointer;user-select:none;-webkit-user-select:none">
+    <input id="catcherToggle" type="checkbox" style="width:20px;height:20px;accent-color:#f87171" />
+    <span><b>За ловца</b> — жди 20с, потом лови</span>
+  </label>
   <button id="startBtn">НАЧАТЬ</button>
   <div id="loading">Загружаю движок...</div>
   <div id="errorBox"></div>
@@ -362,7 +369,14 @@
   const ROUND_TIME = 300;
   const HEADSTART = 20;          // фора выживальщикам
   const PLAYER_SPEED = 4.2;
-  const CATCHER_SPEED_MULT = 1.0;
+  const CATCHER_SPEED_MULT = 1.2;
+  let playAsCatcher = false;
+  // стрелки-подсказки ловца: раз в 15с на 6с
+  const HUNT_ARROW_INTERVAL = 15;
+  const HUNT_ARROW_DURATION = 6;
+  let huntArrowCd = 0;
+  let huntArrowLeft = 0;
+  let huntArrows = [];
   const SPRINT_MULT = 1.75;
   const PLAYER_SPRINT_TIME = 5;
   const PLAYER_SPRINT_CD = 7;      // у ботов
@@ -1853,9 +1867,15 @@
       entities.push(e);
     }
 
-    // Игрок тоже в центре
-    player.x = 0;
-    player.z = 0;
+    // Игрок: центр (выживальщик) или сзади с ловцами
+    if (playAsCatcher) {
+      player.x = 0;
+      player.z = -38;
+      player.yaw = 0;
+    } else {
+      player.x = 0;
+      player.z = 0;
+    }
   }
 
   // ================== CONTROLS ==================
@@ -2096,12 +2116,100 @@
     camera.position.set(player.x, 1.6 + groundY(player.x, player.z), player.z);
   }
 
+  function clearHuntArrows() {
+    for (let i = 0; i < huntArrows.length; i++) {
+      scene.remove(huntArrows[i]);
+      if (huntArrows[i].geometry) huntArrows[i].geometry.dispose();
+      if (huntArrows[i].material) huntArrows[i].material.dispose();
+    }
+    huntArrows = [];
+  }
+
+  function spawnHuntArrows() {
+    clearHuntArrows();
+    if (!playAsCatcher || !player.alive || !scene) return;
+    const gy = groundY(player.x, player.z);
+    function addArrow(dx, dz, color) {
+      const ang = Math.atan2(dx, dz);
+      // стрелка: конус смотрит вперёд по +Z, кладём плашмя
+      const geo = new THREE.ConeGeometry(0.28, 1.15, 5);
+      geo.rotateX(Math.PI / 2);
+      const mat = new THREE.MeshBasicMaterial({
+        color: color, transparent: true, opacity: 0.95,
+        depthWrite: false
+      });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.rotation.y = ang;
+      mesh.position.set(
+        player.x + Math.sin(ang) * 1.4,
+        gy + 0.12,
+        player.z + Math.cos(ang) * 1.4
+      );
+      mesh.userData.ang = ang;
+      mesh.renderOrder = 10;
+      scene.add(mesh);
+      huntArrows.push(mesh);
+    }
+    for (let i = 0; i < entities.length; i++) {
+      const e = entities[i];
+      if (!e.alive) continue;
+      if (e.isPurple) {
+        addArrow(e.x - player.x, e.z - player.z, 0xa855f7);
+      } else if (!e.isCatcher) {
+        // зелёные выживальщики
+        addArrow(e.x - player.x, e.z - player.z, 0x4ade80);
+      }
+    }
+  }
+
+  function updateHuntArrows(dt) {
+    if (!playAsCatcher || !player.alive || headstartLeft > 0) {
+      if (huntArrows.length) clearHuntArrows();
+      huntArrowLeft = 0;
+      return;
+    }
+    if (huntArrowLeft > 0) {
+      huntArrowLeft -= dt;
+      const gy = groundY(player.x, player.z);
+      const fade = Math.min(1, huntArrowLeft / 0.4);
+      for (let i = 0; i < huntArrows.length; i++) {
+        const a = huntArrows[i];
+        const ang = a.userData.ang;
+        a.position.set(
+          player.x + Math.sin(ang) * 1.35,
+          gy + 0.08,
+          player.z + Math.cos(ang) * 1.35
+        );
+        a.material.opacity = 0.92 * fade;
+      }
+      if (huntArrowLeft <= 0) {
+        clearHuntArrows();
+        huntArrowCd = HUNT_ARROW_INTERVAL;
+      }
+    } else {
+      huntArrowCd -= dt;
+      if (huntArrowCd <= 0) {
+        spawnHuntArrows();
+        huntArrowLeft = HUNT_ARROW_DURATION;
+        huntArrowCd = HUNT_ARROW_INTERVAL;
+      }
+    }
+  }
+
   function updatePlayer(dt) {
     if (!player.alive) return;
 
+    // режим ловца: 20с стоим на месте, как остальные ловцы
+    if (playAsCatcher && headstartLeft > 0) {
+      camera.position.set(player.x, 1.6 + groundY(player.x, player.z), player.z);
+      camera.rotation.order = 'YXZ';
+      camera.rotation.y = player.yaw;
+      camera.rotation.x = player.pitch;
+      return;
+    }
+
     if (player.sprintCd > 0) {
       player.sprintCd -= dt;
-      // стамина восстанавливается ровно за время кулдауна (не «кнопка дольше бара»)
       player.stamina = Math.min(1, 1 - Math.max(0, player.sprintCd) / MY_SPRINT_CD);
       if (player.sprintCd <= 0) { player.sprintCd = 0; player.stamina = 1; }
     }
@@ -2126,17 +2234,19 @@
     const len = Math.hypot(mx, mz);
     if (len > 0) { mx /= len; mz /= len; }
 
-    let speed = PLAYER_SPEED;
+    let speed = PLAYER_SPEED * (playAsCatcher ? CATCHER_SPEED_MULT : 1);
     player.sprinting = false;
-    if (inWater(player.x, player.z)) speed *= 0.55; // вода замедляет
-    if (superBoost > 0) speed *= SUPER_MULT;       // супер-ускорение ×3
+    if (inWater(player.x, player.z)) speed *= 0.55;
+    if (!playAsCatcher && superBoost > 0) speed *= SUPER_MULT;
+    const sprintTime = playAsCatcher ? CATCHER_SPRINT_TIME : PLAYER_SPRINT_TIME;
+    const sprintCdMax = playAsCatcher ? CATCHER_SPRINT_CD * 0.5 : MY_SPRINT_CD; // ловцу чуть быстрее откат, чем ботам
     if (sprintPressed && superBoost <= 0 && player.stamina > 0 && player.sprintCd <= 0 && moving) {
       speed *= SPRINT_MULT;
       player.sprinting = true;
-      player.stamina -= dt / PLAYER_SPRINT_TIME;
+      player.stamina -= dt / sprintTime;
       if (player.stamina <= 0) {
         player.stamina = 0;
-        player.sprintCd = MY_SPRINT_CD;
+        player.sprintCd = sprintCdMax;
       }
     }
 
@@ -2172,41 +2282,56 @@
         nearBush = true;
       }
     }
-    // кнопка видна только у куста и если не на кулдауне / есть время
     const hideBtn = document.getElementById('hideBtn');
-    if (nearBush && hideCd <= 0 && hideTime > 0) {
-      hideBtn.style.display = 'flex';
-    } else if (!isHidden) {
-      hideBtn.style.display = 'none';
-    }
-
-    if (isHidden) {
-      // продолжаем прятаться пока зажат/нажат ЗПМ и мы в зоне куста
-      if (nearBush && hideTime > 0 && (!hiddenSpot || nearSpot === hiddenSpot) && (hidePressed || hideBtn.classList.contains('active'))) {
-        hideTime -= dt;
-        if (hideTime <= 0) {
-          hideTime = 0;
-          isHidden = false;
-          hideCd = HIDE_CD;
-          hideBtn.classList.remove('active');
-          hideBtn.style.display = 'none';
+    if (playAsCatcher) {
+      isHidden = false;
+      if (hideBtn) hideBtn.style.display = 'none';
+      // ловим зелёных
+      for (let i = 0; i < entities.length; i++) {
+        const o = entities[i];
+        if (!o.alive || o.isCatcher || o.isPurple) continue;
+        if (o.aiState === 'hide') continue;
+        if (Math.hypot(o.x - player.x, o.z - player.z) < CATCH_DIST) {
+          o.alive = false;
+          o.mesh.visible = false;
         }
-      } else {
-        // вышли из куста или отпустили — снимаем прятки
-        isHidden = false;
-        hideBtn.classList.remove('active');
       }
-    } else if (hidePressed && nearBush && hideCd <= 0 && hideTime > 0) {
-      isHidden = true;
-      hideBtn.classList.add('active');
+      // победа ловца: зелёных не осталось
+      let greensLeft = 0;
+      for (let i = 0; i < entities.length; i++) {
+        const o = entities[i];
+        if (o.alive && !o.isCatcher && !o.isPurple) greensLeft++;
+      }
+      if (greensLeft === 0) endGame(true, 'Все выживальщики пойманы!');
+    } else {
+      if (nearBush && hideCd <= 0 && hideTime > 0) {
+        hideBtn.style.display = 'flex';
+      } else if (!isHidden) {
+        hideBtn.style.display = 'none';
+      }
+      if (isHidden) {
+        if (nearBush && hideTime > 0 && (!hiddenSpot || nearSpot === hiddenSpot) && (hidePressed || hideBtn.classList.contains('active'))) {
+          hideTime -= dt;
+          if (hideTime <= 0) {
+            hideTime = 0;
+            isHidden = false;
+            hideCd = HIDE_CD;
+            hideBtn.classList.remove('active');
+            hideBtn.style.display = 'none';
+          }
+        } else {
+          isHidden = false;
+          hideBtn.classList.remove('active');
+        }
+      } else if (hidePressed && nearBush && hideCd <= 0 && hideTime > 0) {
+        isHidden = true;
+        hideBtn.classList.add('active');
+      }
+      if (!isHidden && hideTime < HIDE_MAX && hideCd <= 0) {
+        hideTime = Math.min(HIDE_MAX, hideTime + dt * 0.4);
+      }
+      if (isHidden) { if (!hiddenSpot) hiddenSpot = nearSpot; } else { hiddenSpot = null; }
     }
-
-    if (!isHidden && hideTime < HIDE_MAX && hideCd <= 0) {
-      hideTime = Math.min(HIDE_MAX, hideTime + dt * 0.4);
-    }
-
-    // запоминаем, в каком укрытии сидим
-    if (isHidden) { if (!hiddenSpot) hiddenSpot = nearSpot; } else { hiddenSpot = null; }
 
     camera.position.set(player.x, 1.6 + groundY(player.x, player.z), player.z);
     camera.rotation.order = 'YXZ';
@@ -2320,7 +2445,7 @@
           return distToEdge(x, z) < edgeMargin;
         }
         let prey = null, preyD = 999;
-        if (player.alive && !isHidden && isNearEdge(px, pz)) {
+        if (player.alive && !isHidden && !playAsCatcher && isNearEdge(px, pz)) {
           const d = Math.hypot(e.x - px, e.z - pz);
           if (d < visionRange * 0.7 && d < preyD) { preyD = d; prey = { x: px, z: pz, isP: true }; }
         }
@@ -2379,7 +2504,7 @@
         updateBotVisualLOD(e);
         // ловят как обычные ловцы
         if (catchersActive) {
-          if (player.alive && !isHidden && !cheats.god && Math.hypot(e.x - px, e.z - pz) < CATCH_DIST) {
+          if (!playAsCatcher && player.alive && !isHidden && !cheats.god && Math.hypot(e.x - px, e.z - pz) < CATCH_DIST) {
             player.alive = false;
             endGame(false);
           }
@@ -2434,7 +2559,7 @@
           return c >= 2 ? 12 * (c - 1) : 0;
         };
         let nearestDist = 999;
-        if (player.alive && !isHidden) {
+        if (player.alive && !isHidden && !playAsCatcher) {
           const d = Math.hypot(e.x - px, e.z - pz);
           const sc = d + crowd('P');
           if (d < visionRange && sc < bestScore) { bestScore = sc; nearestDist = d; nearest = { x: px, z: pz, p: true, key: 'P' }; }
@@ -2607,6 +2732,16 @@
           if (d < 22) {
             threatX += (e.x - o.x) / (d || 1);
             threatZ += (e.z - o.z) / (d || 1);
+            threatCount++;
+          }
+        }
+        // игрок-ловец тоже угроза для зелёных
+        if (playAsCatcher && player.alive && catchersActive) {
+          const d = Math.hypot(e.x - player.x, e.z - player.z);
+          if (d < nearestDist) { nearestDist = d; nearestCatcher = { x: player.x, z: player.z }; }
+          if (d < 22) {
+            threatX += (e.x - player.x) / (d || 1);
+            threatZ += (e.z - player.z) / (d || 1);
             threatCount++;
           }
         }
@@ -2860,13 +2995,18 @@
             o.mesh.visible = false;
           }
         }
-        if (!entities.some(function(o) { return o.isCatcher && o.alive; })) {
-          endGame(true, 'Фиолетовые переловили всех ловцов!');
+        if (playAsCatcher && player.alive && Math.hypot(e.x - px, e.z - pz) < PURPLE_CATCH_DIST && !cheats.god) {
+          player.alive = false;
+          endGame(false, 'Фиолетовые поймали тебя!');
+        }
+        const anyBotCatcher = entities.some(function(o) { return o.isCatcher && o.alive; });
+        if (!anyBotCatcher && !(playAsCatcher && player.alive)) {
+          if (!playAsCatcher) endGame(true, 'Фиолетовые переловили всех ловцов!');
         }
       }
 
       if (e.isCatcher && catchersActive) {
-        if (player.alive && !isHidden && !cheats.god && Math.hypot(e.x - px, e.z - pz) < CATCH_DIST) {
+        if (!playAsCatcher && player.alive && !isHidden && !cheats.god && Math.hypot(e.x - px, e.z - pz) < CATCH_DIST) {
           player.alive = false;
           endGame(false);
         }
@@ -3037,13 +3177,19 @@
     else if (elapsedT < PURPLE_ACTIVATE) pl.textContent = 'ФИОЛЕТОВЫЕ ЧЕРЕЗ ' + Math.floor(Math.ceil(PURPLE_ACTIVATE - elapsedT) / 60) + ':' + (Math.ceil(PURPLE_ACTIVATE - elapsedT) % 60 < 10 ? '0' : '') + (Math.ceil(PURPLE_ACTIVATE - elapsedT) % 60);
     else pl.textContent = 'ФИОЛЕТОВЫЕ АКТИВНЫ';
 
-    document.getElementById('statusVal').textContent = player.alive ? 'ЖИВ' : 'ПОЙМАН';
-    document.getElementById('statusVal').style.color = player.alive ? '#4ade80' : '#f87171';
+    if (playAsCatcher) {
+      document.getElementById('statusVal').textContent = player.alive ? 'ЛОВЕЦ' : 'ПОЙМАН';
+      document.getElementById('statusVal').style.color = player.alive ? '#f87171' : '#aaa';
+    } else {
+      document.getElementById('statusVal').textContent = player.alive ? 'ЖИВ' : 'ПОЙМАН';
+      document.getElementById('statusVal').style.color = player.alive ? '#4ade80' : '#f87171';
+    }
 
     const hsLabel = document.getElementById('headstartLabel');
     if (headstartLeft > 0 && gameActive) {
       hsLabel.style.display = 'block';
-      document.getElementById('headstartVal').textContent = Math.ceil(headstartLeft);
+      hsLabel.style.color = playAsCatcher ? '#f87171' : '#fbbf24';
+      hsLabel.innerHTML = (playAsCatcher ? 'ЖДИ: ' : 'ФОРА: ') + '<span id="headstartVal">' + Math.ceil(headstartLeft) + '</span>с';
     } else {
       hsLabel.style.display = 'none';
     }
@@ -3080,14 +3226,20 @@
     document.getElementById('batteryFill').style.width = batPct + '%';
     document.getElementById('batteryFill').style.background = batPct < 20 ? '#f87171' : '#60a5fa';
 
-    // Близость ловца → шум + красная виньетка (с 20 метров)
+    const vig = document.getElementById('vignette');
     let closest = 999;
+    let huntClosest = 999;
     if (gameActive && player.alive && headstartLeft <= 0) {
       for (let i = 0; i < entities.length; i++) {
         const e = entities[i];
-        if (!e.isCatcher || !e.alive) continue;
+        if (!e.alive) continue;
         const d = Math.hypot(e.x - player.x, e.z - player.z);
-        if (d < closest) closest = d;
+        if (playAsCatcher) {
+          if (e.isPurple && d < closest) closest = d;
+          if (!e.isCatcher && !e.isPurple && e.aiState !== 'hide' && d < huntClosest) huntClosest = d;
+        } else {
+          if (e.isCatcher && d < closest) closest = d;
+        }
       }
     }
     let threat = 0;
@@ -3095,8 +3247,18 @@
       threat = 1 - (closest / THREAT_RANGE);
       threat = Math.min(1, threat * threat * THREAT_GAIN);
     }
-    document.getElementById('vignette').style.opacity = threat;
-    document.getElementById('noise').style.opacity = threat * 0.65;
+    // у ловца зелёная виньетка к ближайшей жертве (сильнее угрозы фиолетовых)
+    if (playAsCatcher && huntClosest < 28) {
+      let hunt = 1 - (huntClosest / 28);
+      hunt = Math.min(1, hunt * hunt * 1.4);
+      vig.classList.add('hunt');
+      vig.style.opacity = Math.max(threat * 0.5, hunt);
+      document.getElementById('noise').style.opacity = threat * 0.4;
+    } else {
+      vig.classList.remove('hunt');
+      vig.style.opacity = threat;
+      document.getElementById('noise').style.opacity = threat * 0.65;
+    }
 
     // мини-карта
     const mini = document.getElementById('minimap');
@@ -3107,12 +3269,21 @@
 
   function endGame(survived, why) {
     gameActive = false;
+    clearHuntArrows();
+    huntArrowCd = 0;
+    huntArrowLeft = 0;
     const msg = document.getElementById('message');
     const txt = document.getElementById('msgText');
-    if (survived) {
+    if (playAsCatcher) {
+      if (survived) {
+        txt.innerHTML = 'ЛОВЕЦ ПОБЕДИЛ!<br><span style="font-size:14px;opacity:0.8">' + (why || 'Все выживальщики пойманы.') + '</span>';
+      } else {
+        txt.innerHTML = 'ЛОВЕЦ ПРОИГРАЛ<br><span style="font-size:14px;opacity:0.8">' + (why || 'Выживальщики ускользнули.') + '</span>';
+      }
+    } else if (survived) {
       txt.innerHTML = 'ТЫ ВЫЖИЛ!<br><span style="font-size:14px;opacity:0.8">' + (why || '5 минут в парке позади.') + '</span>';
     } else {
-      txt.innerHTML = 'ТЕБЯ ПОЙМАЛИ<br><span style="font-size:14px;opacity:0.8">Ловцы оказались быстрее.</span>';
+      txt.innerHTML = 'ТЕБЯ ПОЙМАЛИ<br><span style="font-size:14px;opacity:0.8">' + (why || 'Ловцы оказались быстрее.') + '</span>';
     }
     msg.style.display = 'block';
   }
@@ -3125,6 +3296,10 @@
     spawnEntities();
 
     player = { x: 0, z: 0, yaw: 0, pitch: 0, stamina: 1, sprintCd: 0, sprinting: false, alive: true };
+    if (playAsCatcher) { player.x = 0; player.z = -38; }
+    clearHuntArrows();
+    huntArrowCd = 0;
+    huntArrowLeft = 0;
     flashlightOn = false;
     battery = FLASH_MAX;
     timeLeft = ROUND_TIME;
@@ -3162,11 +3337,18 @@
       if (headstartLeft > 0) {
         headstartLeft -= dt;
         if (headstartLeft < 0) headstartLeft = 0;
+        // после форы сразу первая порция стрелок
+        if (headstartLeft === 0 && playAsCatcher) {
+          huntArrowCd = 0;
+          huntArrowLeft = 0;
+        }
       }
+      if (playAsCatcher) updateHuntArrows(dt);
       timeLeft -= dt;
       if (timeLeft <= 0) {
         timeLeft = 0;
-        endGame(true);
+        if (playAsCatcher) endGame(false, 'Время вышло — выживальщики сбежали!');
+        else endGame(true);
       } else {
         updateArenaShrink();
         updatePlayer(dt);
@@ -3226,6 +3408,8 @@
   function startGame() {
     const mt = document.getElementById('maxToggle');
     maxMode = !!(mt && mt.checked);
+    const ct = document.getElementById('catcherToggle');
+    playAsCatcher = !!(ct && ct.checked);
     document.getElementById('startScreen').style.display = 'none';
     document.getElementById('ui').style.display = 'block';
     init();
