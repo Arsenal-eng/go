@@ -302,6 +302,10 @@
     <input id="lightPlusToggle" type="checkbox" style="width:20px;height:20px;accent-color:#facc15" />
     <span><b>light+</b> — свечение фонарей союзников и меньше тумана рядом</span>
   </label>
+  <label style="margin-top:8px;display:flex;align-items:center;gap:10px;font-size:14px;cursor:pointer;user-select:none;-webkit-user-select:none">
+    <input id="pocoFlashToggle" type="checkbox" style="width:20px;height:20px;accent-color:#facc15" />
+    <span><b>фонарь poco</b> — бесконечный заряд и сверхмощный широкий луч</span>
+  </label>
   <button id="startBtn">НАЧАТЬ</button>
   <div id="loading">Загружаю движок...</div>
   <div id="errorBox"></div>
@@ -405,6 +409,7 @@
   let playAsZombie = false; // игрок заражён и теперь играет за зомби
   let zombieMode = false;
   let lightPlusMode = false;
+  let pocoFlashMode = false;
   const ZOMBIE_SPEED_MULT = 1.7; // зомби заметно быстрее обычного игрока
   const ZOMBIE_CATCH = 1.75;
   // стрелки-подсказки ловца: раз в 15с на 6с
@@ -647,7 +652,7 @@
     camera.add(personalLight);
 
     // Фонарик — сильный яркий луч, большая дальность
-    flashLight = new THREE.SpotLight(0xfff6e0, 0, 110, Math.PI / 6.2, 0.28, 0.55);
+    flashLight = new THREE.SpotLight(0xfff6e0, 0, pocoFlashMode ? 260 : 110, pocoFlashMode ? 0.92 : Math.PI / 6.2, pocoFlashMode ? 0.42 : 0.28, 0.42);
     flashLight.position.set(0, 0, 0);
     flashLight.target.position.set(0, -0.35, -1);
     camera.add(flashLight);
@@ -2157,7 +2162,7 @@
       flashBtn.classList.toggle('flash-on', flashlightOn);
       if (flashLight) {
         if (!flashlightOn) flashLight.intensity = 0;
-        else flashLight.intensity = playAsPurple ? 14 : 40;
+        else flashLight.intensity = pocoFlashMode ? 190 : (playAsPurple ? 14 : 40);
       }
     }
     flashBtn.addEventListener('pointerdown', function(e) {
@@ -2582,14 +2587,17 @@
     if (flashLight) {
       flashLight.target.position.set(0, -0.35, -1);
       // у фиолетового слабый фонарь и «плохое зрение»
-      if (playAsPurple) flashLight.intensity = flashlightOn ? 14 : 0;
-      else flashLight.intensity = flashlightOn ? 40 : 0;
+      flashLight.distance = pocoFlashMode ? 260 : 110;
+      flashLight.angle = pocoFlashMode ? 0.92 : Math.PI / 6.2;
+      flashLight.penumbra = pocoFlashMode ? 0.42 : 0.28;
+      flashLight.intensity = flashlightOn ? (pocoFlashMode ? 190 : (playAsPurple ? 14 : 40)) : 0;
     }
     if (scene && scene.fog) {
       // без фонарика — плотный туман; у фиолета туман гуще даже с фонарём
       let fogTarget = cheats.night ? 0.01 : (flashlightOn ? 0.02 : 0.1);
       if (playAsPurple && !cheats.night) fogTarget = flashlightOn ? 0.055 : 0.14;
       if (playAsZombie && !cheats.night) fogTarget = flashlightOn ? 0.02 : 0.1;
+      if (pocoFlashMode && flashlightOn && !cheats.night) fogTarget = Math.min(fogTarget, 0.009);
 
       // В light+ туман рассеивается рядом с союзниками, у которых включён фонарь.
       if (lightPlusMode && !playAsCatcher && !playAsPurple && !zombieMode && !cheats.night) {
@@ -2610,7 +2618,7 @@
       }
     }
 
-    if (flashlightOn) {
+    if (flashlightOn && !pocoFlashMode) {
       battery -= dt;
       if (battery <= 0) {
         battery = 0;
@@ -2826,7 +2834,7 @@
           return c >= 2 ? 12 * (c - 1) : 0;
         };
         let nearestDist = 999;
-        if (player.alive && !isHidden && !playAsCatcher && !playAsPurple) {
+        if (player.alive && !isHidden && !playAsCatcher && !playAsPurple && (!playAsZombie || !e.isZombie)) {
           const d = Math.hypot(e.x - px, e.z - pz);
           const sc = d + crowd('P');
           if (d < visionRange && sc < bestScore) { bestScore = sc; nearestDist = d; nearest = { x: px, z: pz, p: true, key: 'P' }; }
@@ -3021,6 +3029,18 @@
           }
           if (d < 10) hunted = true;
         }
+        // Игрок-зомби — такая же опасность для выживших, как и зомби-боты.
+        if (playAsZombie && player.alive) {
+          const d = Math.hypot(e.x - player.x, e.z - player.z);
+          if (d < nearestDist) { nearestDist = d; nearestCatcher = { x: player.x, z: player.z }; }
+          if (d < 42) {
+            const w = d < 14 ? 2.8 : 1.6;
+            threatX += (e.x - player.x) / (d || 1) * w;
+            threatZ += (e.z - player.z) / (d || 1) * w;
+            threatCount += w;
+          }
+          if (d < 12) hunted = true;
+        }
 
         // состояние: hide / flee / wander
         if (!e.aiState) e.aiState = 'wander';
@@ -3029,7 +3049,7 @@
 
         // от игрока-ловца бегут раньше и дальше
         let thr = e.strat === 'ambush' ? 32 : (e.strat === 'decoy' ? 11 : 18);
-        if (playAsCatcher) thr = Math.max(thr, 34);
+        if (playAsCatcher || playAsZombie) thr = Math.max(thr, playAsZombie ? 40 : 34);
         if (nearestCatcher && nearestDist < thr) {
           // угроза — бежим или в куст
           if (e.aiState !== 'hide' && nearestDist < (e.strat === 'ambush' ? 30 : 14) && hideSpots.length > 0) {
@@ -3554,7 +3574,7 @@
     const sb = document.getElementById('superBtn');
     if (sb) {
       // супер только зелёному
-      if (playAsCatcher || playAsPurple) {
+      if (playAsCatcher || playAsPurple || playAsZombie) {
         sb.style.display = 'none';
       } else {
         sb.style.display = '';
@@ -3571,14 +3591,14 @@
     document.getElementById('staminaFill').style.width = stamPct + '%';
     document.getElementById('staminaFill').style.background = stamPct < 30 ? '#f87171' : '#4ade80';
 
-    const batPct = (battery / FLASH_MAX) * 100;
+    const batPct = pocoFlashMode ? 100 : (battery / FLASH_MAX) * 100;
     document.getElementById('batteryFill').style.width = batPct + '%';
     document.getElementById('batteryFill').style.background = batPct < 20 ? '#f87171' : '#60a5fa';
 
     const vig = document.getElementById('vignette');
     let closest = 999;
     let huntClosest = 999;
-    if (gameActive && player.alive && headstartLeft <= 0) {
+    if (gameActive && player.alive && (headstartLeft <= 0 || zombieMode)) {
       for (let i = 0; i < entities.length; i++) {
         const e = entities[i];
         if (!e.alive) continue;
@@ -3588,6 +3608,8 @@
         } else if (playAsCatcher) {
           if (e.isPurple && d < closest) closest = d;
           if (!e.isCatcher && !e.isPurple && e.aiState !== 'hide' && d < huntClosest) huntClosest = d;
+        } else if (playAsZombie) {
+          if (!e.isCatcher && !e.isPurple && !e.isZombie && e.aiState !== 'hide' && d < huntClosest) huntClosest = d;
         } else {
           if (e.isCatcher && d < closest) closest = d;
         }
@@ -3599,8 +3621,8 @@
       threat = Math.min(1, threat * threat * THREAT_GAIN);
     }
     // ловец: зелёная виньетка к жертве; фиолет: зелёная к ловцам
-    if ((playAsCatcher || playAsPurple) && huntClosest < 28) {
-      let hunt = 1 - (huntClosest / 28);
+    if ((playAsCatcher || playAsPurple || playAsZombie) && huntClosest < (playAsZombie ? 42 : 28)) {
+      let hunt = 1 - (huntClosest / (playAsZombie ? 42 : 28));
       hunt = Math.min(1, hunt * hunt * 1.4);
       vig.classList.add('hunt');
       vig.style.opacity = Math.max(threat * 0.5, hunt);
@@ -3847,6 +3869,8 @@
     zombieMode = !!(zt && zt.checked);
     const lpt = document.getElementById('lightPlusToggle');
     lightPlusMode = !!(lpt && lpt.checked);
+    const pct = document.getElementById('pocoFlashToggle');
+    pocoFlashMode = !!(pct && pct.checked);
     const ct = document.getElementById('catcherToggle');
     const pt = document.getElementById('purpleToggle');
     // зомби — только за зелёного
@@ -3860,7 +3884,12 @@
     init();
     flashlightOn = false;
     battery = FLASH_MAX;
-    if (flashLight) flashLight.intensity = 0;
+    if (flashLight) {
+      flashLight.intensity = 0;
+      flashLight.distance = pocoFlashMode ? 260 : 110;
+      flashLight.angle = pocoFlashMode ? 0.92 : Math.PI / 6.2;
+      flashLight.penumbra = pocoFlashMode ? 0.42 : 0.28;
+    }
     const fb = document.getElementById('flashBtn');
     if (fb) fb.classList.remove('flash-on');
     if (playAsPurple) applyPurpleMidgame();
