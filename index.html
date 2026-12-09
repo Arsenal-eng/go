@@ -262,6 +262,10 @@
   <p>19 ботов-выживальщиков + 10 ловцов.</p>
   <p>Скорость у всех одинаковая. Фонарик — 3 минуты.</p>
   <p style="margin-top:12px;font-size:13px;opacity:0.6">Джойстик слева — ходить<br>Правая зона — смотреть<br>Кнопки — спринт и фонарик</p>
+  <label style="margin-top:14px;display:flex;align-items:center;gap:10px;font-size:15px;cursor:pointer;user-select:none;-webkit-user-select:none">
+    <input id="maxToggle" type="checkbox" style="width:20px;height:20px;accent-color:#4ade80" />
+    <span><b>MAX</b> — густая растительность</span>
+  </label>
   <button id="startBtn">НАЧАТЬ</button>
   <div id="loading">Загружаю движок...</div>
   <div id="errorBox"></div>
@@ -277,11 +281,20 @@
   <div id="cheatPanel">
     <div id="cheatBox">
       <div class="ct">ЧИТЫ</div>
-      <div class="crow" data-cheat="map"><span>Карта и мини-карта</span><b>ВЫКЛ</b></div>
-      <div class="crow" data-cheat="god"><span>Бессмертие</span><b>ВЫКЛ</b></div>
-      <div class="crow" data-cheat="superInf"><span>Бесконечная суперспособность</span><b>ВЫКЛ</b></div>
-      <div class="crow" data-cheat="hideInf"><span>Бесконечные прятки</span><b>ВЫКЛ</b></div>
-      <div class="crow" data-cheat="night"><span>Ночное зрение</span><b>ВЫКЛ</b></div>
+      <div id="cheatAuth">
+        <div style="font-size:13px;opacity:0.85;margin-bottom:10px;text-align:center">Введите пароль</div>
+        <input id="cheatPass" type="password" inputmode="numeric" placeholder="••••••••"
+          style="width:100%;padding:12px;border-radius:10px;border:2px solid #ffd36a;background:#0e1016;color:#fff;font-size:16px;text-align:center;margin-bottom:8px;outline:none" />
+        <div id="cheatPassErr" style="display:none;color:#f87171;font-size:12px;text-align:center;margin-bottom:8px">Неверный пароль</div>
+        <button id="cheatPassOk" style="width:100%;padding:12px;border:0;border-radius:10px;background:#ffd36a;color:#1a1300;font-weight:800;font-size:14px">ВОЙТИ</button>
+      </div>
+      <div id="cheatBody" style="display:none">
+        <div class="crow" data-cheat="map"><span>Карта и мини-карта</span><b>ВЫКЛ</b></div>
+        <div class="crow" data-cheat="god"><span>Бессмертие</span><b>ВЫКЛ</b></div>
+        <div class="crow" data-cheat="superInf"><span>Бесконечная суперспособность</span><b>ВЫКЛ</b></div>
+        <div class="crow" data-cheat="hideInf"><span>Бесконечные прятки</span><b>ВЫКЛ</b></div>
+        <div class="crow" data-cheat="night"><span>Ночное зрение</span><b>ВЫКЛ</b></div>
+      </div>
       <button id="cheatClose">ЗАКРЫТЬ</button>
     </div>
   </div>
@@ -353,7 +366,7 @@
   const SPRINT_MULT = 1.75;
   const PLAYER_SPRINT_TIME = 5;
   const PLAYER_SPRINT_CD = 7;      // у ботов
-  const MY_SPRINT_CD = 4;          // у игрока
+  const MY_SPRINT_CD = 4;          // кулдаун игрока = время восстановления стамины
   const CATCHER_SPRINT_TIME = 3.5;   // сколько секунд ловец может спринтовать (было 6)
   const CATCHER_SPRINT_CD = 15;      // кулдаун после спринта (было 6)
   const CATCHER_SPRINT_RANGE = 12;   // спринтует только если цель ближе этого (было 18)
@@ -372,6 +385,11 @@
   const CATCH_DIST = 1.6;
   const MAP_SIZE = 200;           // больше периметр
   const ARENA_START = MAP_SIZE * 0.98;
+  const PLAY_LIM = ARENA_START - 2; // внутри барьера; снаружи ничего не ставим
+  let maxMode = false;
+  function inArena(x, z) {
+    return Math.abs(x) <= PLAY_LIM && Math.abs(z) <= PLAY_LIM;
+  }
   const BORDER_MAX = 6;          // сколько жёлтых пограничников на полной арене (при сужении уходят до 1)
   const THREAT_RANGE = 30;       // с какого расстояния краснеет экран от ловца (было 20)
   const THREAT_GAIN = 3;         // чувствительность виньетки/шума (было ×1)
@@ -385,6 +403,59 @@
   // ===== РЕКА =====
   const BRIDGES = [-150, -96, -48, 0, 48, 96, 150];   // z-координаты мостов
   function riverX(z) { return 92 + 12 * Math.sin(z / 30 + 0.5); }
+  // Рельеф парка: холмы + русло реки ниже нуля
+  function terrainHeight(x, z) {
+    const rx = riverX(z);
+    const dw = Math.abs(x - rx);
+    if (dw < 5.2) {
+      const t = dw / 5.2;
+      return -1.15 + t * t * 1.05;
+    }
+    let h =
+      Math.sin(x * 0.028) * Math.cos(z * 0.022) * 1.35 +
+      Math.sin(x * 0.06 + z * 0.04) * 0.55 +
+      Math.cos(z * 0.05 + 1.2) * 0.45 +
+      Math.sin((x + z) * 0.015) * 0.7;
+    const d = Math.hypot(x, z);
+    if (d < 16) h *= (d / 16) * (d / 16);
+    if (dw < 9) h += (1 - (dw - 5.2) / 3.8) * 0.35;
+    return h;
+  }
+
+  // heightmap: sin() один раз при старте, в игре — быстрый sample (меньше микрофризов)
+  const HM_N = 128;
+  const HM_SIZE = MAP_SIZE * 2.2;
+  const HM_HALF = HM_SIZE * 0.5;
+  const heightMap = new Float32Array(HM_N * HM_N);
+  function buildHeightMap() {
+    for (let iz = 0; iz < HM_N; iz++) {
+      for (let ix = 0; ix < HM_N; ix++) {
+        const x = -HM_HALF + (ix + 0.5) * (HM_SIZE / HM_N);
+        const z = -HM_HALF + (iz + 0.5) * (HM_SIZE / HM_N);
+        heightMap[iz * HM_N + ix] = terrainHeight(x, z);
+      }
+    }
+  }
+  function sampleHeight(x, z) {
+    const fx = (x + HM_HALF) / HM_SIZE * HM_N - 0.5;
+    const fz = (z + HM_HALF) / HM_SIZE * HM_N - 0.5;
+    // Math.floor, не |0 — иначе на −X/−Z высота врёт и все ходят «под землёй»
+    const x0 = Math.max(0, Math.min(HM_N - 2, Math.floor(fx)));
+    const z0 = Math.max(0, Math.min(HM_N - 2, Math.floor(fz)));
+    const tx = Math.max(0, Math.min(1, fx - x0));
+    const tz = Math.max(0, Math.min(1, fz - z0));
+    const i00 = z0 * HM_N + x0;
+    const h00 = heightMap[i00], h10 = heightMap[i00 + 1];
+    const h01 = heightMap[i00 + HM_N], h11 = heightMap[i00 + HM_N + 1];
+    return h00 * (1 - tx) * (1 - tz) + h10 * tx * (1 - tz) + h01 * (1 - tx) * tz + h11 * tx * tz;
+  }
+  // на воде стоим на поверхности, не проваливаемся на дно
+  function groundY(x, z) {
+    const h = sampleHeight(x, z);
+    if (inWater(x, z, 0.2)) return Math.max(h, -0.4);
+    return h;
+  }
+
   function inWater(x, z, m) {
     m = m || 0;
     if (Math.abs(x - riverX(z)) >= 3.5 + m) return false;
@@ -507,12 +578,33 @@
 
     obstacles = [];
 
-    // Ground
-    const groundGeo = new THREE.PlaneGeometry(MAP_SIZE * 2.2, MAP_SIZE * 2.2);
-    const groundMat = new THREE.MeshLambertMaterial({ color: 0x152015, flatShading: true });
+    // Ground с рельефом
+    const gSeg = 96;
+    const groundGeo = new THREE.PlaneGeometry(MAP_SIZE * 2.2, MAP_SIZE * 2.2, gSeg, gSeg);
+    groundGeo.rotateX(-Math.PI / 2);
+    {
+      const pos = groundGeo.attributes.position;
+      const colors = new Float32Array(pos.count * 3);
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i);
+        const z = pos.getZ(i);
+        const y = terrainHeight(x, z);
+        pos.setY(i, y);
+        // цвет: дно реки темно-сине-зелёное, холмы светлее, низины темнее
+        let r = 0.08, g = 0.14, b = 0.08;
+        if (y < -0.2) { r = 0.05; g = 0.1; b = 0.12; }
+        else if (y > 0.8) { r = 0.12; g = 0.2; b = 0.1; }
+        else if (y > 0.2) { r = 0.1; g = 0.17; b = 0.09; }
+        colors[i * 3] = r; colors[i * 3 + 1] = g; colors[i * 3 + 2] = b;
+      }
+      pos.needsUpdate = true;
+      groundGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      groundGeo.computeVertexNormals();
+    }
+    const groundMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
     const ground = new THREE.Mesh(groundGeo, groundMat);
-    ground.rotation.x = -Math.PI / 2;
     scene.add(ground);
+    buildHeightMap();
 
     // Центральная площадь
     const plaza = new THREE.Mesh(
@@ -520,24 +612,35 @@
       new THREE.MeshLambertMaterial({ color: 0x2a2a24, flatShading: true })
     );
     plaza.rotation.x = -Math.PI / 2;
-    plaza.position.y = 0.015;
+    plaza.position.y = 0.02 + terrainHeight(0, 0);
     scene.add(plaza);
 
-    // Главные аллеи + дополнительные тропинки
+    // Аллеи по рельефу (сегменты, иначе одна плоскость «висит в небе»)
     const pathMat = new THREE.MeshLambertMaterial({ color: 0x2c2c26, flatShading: true });
-    function addPath(w, h, x, z, rot) {
-      const p = new THREE.Mesh(new THREE.PlaneGeometry(w, h), pathMat);
-      p.rotation.x = -Math.PI / 2;
-      p.position.set(x, 0.02, z);
-      if (rot) p.rotation.z = rot;
-      scene.add(p);
+    function addPath(w, len, cx, cz, rot) {
+      const segs = Math.max(6, Math.ceil(len / 3.5));
+      const geo = new THREE.PlaneGeometry(w, len, 1, segs);
+      geo.rotateX(-Math.PI / 2);
+      const cosR = Math.cos(rot || 0), sinR = Math.sin(rot || 0);
+      const pos = geo.attributes.position;
+      for (let i = 0; i < pos.count; i++) {
+        let lx = pos.getX(i), lz = pos.getZ(i);
+        const wx = cx + lx * cosR - lz * sinR;
+        const wz = cz + lx * sinR + lz * cosR;
+        pos.setX(i, wx);
+        pos.setZ(i, wz);
+        pos.setY(i, terrainHeight(wx, wz) + 0.04);
+      }
+      pos.needsUpdate = true;
+      geo.computeVertexNormals();
+      scene.add(new THREE.Mesh(geo, pathMat));
     }
     addPath(5.5, MAP_SIZE * 1.85, 0, 0, 0);           // главная N-S
-    addPath(MAP_SIZE * 1.85, 5.5, 0, 0, 0);           // главная E-W
-    addPath(3.2, 38, -18, 12, 0.35);                  // тропинка
+    addPath(MAP_SIZE * 1.85, 5.5, 0, 0, Math.PI / 2); // главная E-W (длина вдоль X)
+    addPath(3.2, 38, -18, 12, 0.35);
     addPath(3.2, 32, 20, -10, -0.4);
-    addPath(28, 3.0, -8, 22, 0.15);
-    addPath(24, 3.0, 12, -24, -0.2);
+    addPath(3.0, 28, -8, 22, Math.PI / 2 + 0.15);
+    addPath(3.0, 24, 12, -24, Math.PI / 2 - 0.2);
     addPath(3.0, 22, 28, 8, 0.6);
     addPath(3.0, 20, -26, -14, -0.5);
 
@@ -561,36 +664,44 @@
     createBuilding(-100, 110, 8, 4.5, 3.2, true);
     createBuilding(0, 130, 9, 4, 2.4, true);
 
-    // Кусты / густые зоны
-    const denseZones = [
-      {x: -20, z: -18, r: 12}, {x: 22, z: -16, r: 11},
-      {x: -18, z: 20, r: 13}, {x: 19, z: 22, r: 12},
-      {x: -26, z: 6, r: 9}, {x: 27, z: -4, r: 10},
-      {x: 8, z: -32, r: 8}, {x: -10, z: 32, r: 7},
-      {x: -55, z: -55, r: 16}, {x: 58, z: -60, r: 15}, {x: -60, z: 45, r: 16}, {x: 62, z: 62, r: 14},
-      {x: -70, z: 0, r: 14}, {x: 0, z: -68, r: 15}, {x: 8, z: 66, r: 14}, {x: -42, z: -8, r: 11},
-      {x: -110, z: -110, r: 20}, {x: 116, z: -120, r: 18}, {x: -120, z: 90, r: 20}, {x: 124, z: 124, r: 17},
-      {x: -140, z: 0, r: 17}, {x: 0, z: -136, r: 18}, {x: 16, z: 132, r: 17}, {x: 144, z: -40, r: 14},
-      {x: -84, z: -16, r: 14}, {x: -80, z: 124, r: 13}, {x: -170, z: -150, r: 22}, {x: 170, z: -160, r: 20},
-      {x: -170, z: 160, r: 22}, {x: 40, z: -170, r: 16}, {x: -30, z: 170, r: 16}, {x: -176, z: -40, r: 16},
-      {x: 176, z: 40, r: 14}, {x: 50, z: -95, r: 12}, {x: -55, z: 100, r: 14}, {x: 60, z: 100, r: 12}
+    // Деревья равномернее: сетка с шумом + редкие рощи (без «сто в куче»)
+    const treeMinDist = 7.5;
+    function tryTree(tx, tz) {
+      if (!inArena(tx, tz)) return false;
+      if (Math.hypot(tx, tz) < 16) return false;
+      if (inWater(tx, tz, 2.5)) return false;
+      for (let k = 0; k < treeData.length; k++) {
+        const t = treeData[k];
+        const dx = t.x - tx, dz = t.z - tz;
+        if (dx * dx + dz * dz < treeMinDist * treeMinDist) return false;
+      }
+      createTree(tx, tz);
+      return true;
+    }
+    // сетка только внутри арены
+    const gridStep = maxMode ? 7.5 : 11;
+    const fillChance = maxMode ? 0.9 : 0.72;
+    for (let gx = -PLAY_LIM; gx < PLAY_LIM; gx += gridStep) {
+      for (let gz = -PLAY_LIM; gz < PLAY_LIM; gz += gridStep) {
+        const tx = gx + (Math.random() - 0.5) * (gridStep * 0.7);
+        const tz = gz + (Math.random() - 0.5) * (gridStep * 0.7);
+        if (Math.random() < fillChance) tryTree(tx, tz);
+      }
+    }
+    // небольшие рощи
+    const groves = [
+      [-40, -30], [45, -25], [-35, 40], [50, 45], [-90, -70], [95, -80],
+      [-100, 70], [110, 100], [0, -90], [-80, 20], [70, -50], [30, 100]
     ];
-    denseZones.forEach(zone => {
-      const nTrees = Math.round(zone.r * 1.8);
-      for (let i = 0; i < nTrees; i++) {
+    groves.forEach(function(g) {
+      if (!inArena(g[0], g[1])) return;
+      const nGrove = maxMode ? 14 : 8;
+      for (let i = 0; i < nGrove; i++) {
         const a = Math.random() * Math.PI * 2;
-        const d = Math.random() * zone.r;
-        createTree(zone.x + Math.cos(a) * d, zone.z + Math.sin(a) * d);
+        const d = 3 + Math.random() * 10;
+        tryTree(g[0] + Math.cos(a) * d, g[1] + Math.sin(a) * d);
       }
     });
-
-    // Одиночные деревья
-    for (let i = 0; i < 420; i++) {
-      const tx = (Math.random() - 0.5) * MAP_SIZE * 1.7;
-      const tz = (Math.random() - 0.5) * MAP_SIZE * 1.7;
-      if (Math.hypot(tx, tz) < 14) continue;
-      createTree(tx, tz);
-    }
 
     // Фонари вдоль главных аллей
     for (let i = -6; i <= 6; i++) {
@@ -625,7 +736,8 @@
     binPositions.forEach(p => createTrashBin(p[0], p[1]));
 
     // Дополнительные кусты и мусорки по всей большой карте
-    for (let i = 0; i < 100; i++) { const sp = freeSpot(9); if (sp) createBush(sp[0], sp[1]); }
+    const extraBush = maxMode ? 180 : 100;
+    for (let i = 0; i < extraBush; i++) { const sp = freeSpot(maxMode ? 6 : 9); if (sp) createBush(sp[0], sp[1]); }
     for (let i = 0; i < 40; i++) { const sp = freeSpot(5); if (sp) createTrashBin(sp[0], sp[1]); }
 
     // Забор по периметру (больше)
@@ -638,6 +750,11 @@
     buildFlora();
     buildRiver();
     buildDetails();
+    // всё за барьером — выкидываем
+    obstacles = obstacles.filter(function(o) { return inArena(o.x, o.z); });
+    hideSpots = hideSpots.filter(function(h) { return inArena(h.x, h.z); });
+    treeData = treeData.filter(function(t) { return inArena(t.x, t.z); });
+    binData = binData.filter(function(b) { return inArena(b.x, b.z); });
     buildObsGrid();
     clock = new THREE.Clock();
     window.addEventListener('resize', onResize);
@@ -678,7 +795,7 @@
       group.add(leaves2);
     }
 
-    group.position.set(x, 0, z);
+    group.position.set(x, terrainHeight(x, z), z);
     scene.add(group);
   }
 
@@ -706,7 +823,7 @@
     glow.position.y = 3.1;
     group.add(glow);
 
-    group.position.set(x, 0, z);
+    group.position.set(x, terrainHeight(x, z), z);
     scene.add(group);
   }
 
@@ -725,19 +842,21 @@
     );
     back.position.set(0, 0.7, -0.2);
     group.add(back);
-    group.position.set(x, 0, z);
+    group.position.set(x, terrainHeight(x, z), z);
     group.rotation.y = Math.atan2(x, z) + Math.PI;
     scene.add(group);
   }
 
   function createBush(x, z) {
+    if (!inArena(x, z)) return;
     // большой куст — можно прятаться, без жёсткого хитбокса. Рисуется через InstancedMesh (buildBushes)
     hideSpots.push({ x: x, z: z, r: 2.4, type: 'bush', cap: BUSH_CAP, enter: 1.4, arrive: 1.6 });
+    const gy = terrainHeight(x, z);
     for (let i = 0; i < 5; i++) {
       const sz = 1.1 + Math.random() * 0.9;
-      bushBlobs.push({ x: x + (Math.random() - 0.5) * 1.6, y: sz * 0.55, z: z + (Math.random() - 0.5) * 1.6, s: sz, m: i % 2 ? 0 : 1 });
+      bushBlobs.push({ x: x + (Math.random() - 0.5) * 1.6, y: gy + sz * 0.55, z: z + (Math.random() - 0.5) * 1.6, s: sz, m: i % 2 ? 0 : 1 });
     }
-    bushBlobs.push({ x: x, y: 1.6, z: z, s: 1.3, m: 2 });
+    bushBlobs.push({ x: x, y: gy + 1.6, z: z, s: 1.3, m: 2 });
   }
 
   function buildBushes() {
@@ -760,6 +879,7 @@
   }
 
   function createTrashBin(x, z) {
+    if (!inArena(x, z)) return;
     obstacles.push({ x: x, z: z, r: 0.5 });
     hideSpots.push({ x: x, z: z, r: 1.0, type: 'bin', cap: BIN_CAP, enter: 1.5, arrive: 1.5 });
     binData.push({ x: x, z: z });
@@ -777,7 +897,7 @@
     parts.forEach(function(pt) {
       const im = new THREE.InstancedMesh(pt.geo, new THREE.MeshLambertMaterial({ color: pt.color, flatShading: true }), n);
       im.frustumCulled = false;
-      binData.forEach(function(bd, i) { im.setMatrixAt(i, m4.makeTranslation(bd.x, pt.y, bd.z)); });
+      binData.forEach(function(bd, i) { im.setMatrixAt(i, m4.makeTranslation(bd.x, pt.y + terrainHeight(bd.x, bd.z), bd.z)); });
       im.instanceMatrix.needsUpdate = true;
       scene.add(im);
     });
@@ -843,6 +963,7 @@
   }
 
   function createBuilding(x, z, w, d, h, noLight) {
+    if (!inArena(x, z)) return;
     buildingPos.push([x, z]);
     // хитбокс чуть больше здания
     obstacles.push({ x: x, z: z, r: Math.max(w, d) * 0.55 + 0.3 });
@@ -877,7 +998,7 @@
       group.add(doorLight);
     }
 
-    group.position.set(x, 0, z);
+    group.position.set(x, terrainHeight(x, z), z);
     scene.add(group);
   }
 
@@ -1064,7 +1185,7 @@
 
   // Детализация: камни, пни, бревна, цветы, светящиеся грибы, светлячки
   function buildDetails() {
-    const lim = MAP_SIZE * 0.92;
+    const lim = PLAY_LIM;
     const rnd = (a, b) => a + Math.random() * (b - a);
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3(), eu = new THREE.Euler();
     const col = new THREE.Color();
@@ -1084,25 +1205,27 @@
     // камни (большие ещё и коллизия)
     put(120, new THREE.DodecahedronGeometry(1, 0), new THREE.MeshLambertMaterial({ color: 0x585862, flatShading: true }), (x, z) => {
       const k = rnd(0.35, 1.3);
+      const gy = terrainHeight(x, z);
       if (k > 0.9 && Math.hypot(x, z) > 10) obstacles.push({ x: x, z: z, r: k * 0.85 });
-      return m.compose(p.set(x, k * 0.35, z), q.setFromEuler(eu.set(rnd(0, 6), rnd(0, 6), rnd(0, 6))), s.set(k, k * 0.7, k));
+      return m.compose(p.set(x, gy + k * 0.35, z), q.setFromEuler(eu.set(rnd(0, 6), rnd(0, 6), rnd(0, 6))), s.set(k, k * 0.7, k));
     });
     // пни
     put(60, new THREE.CylinderGeometry(0.35, 0.45, 0.5, 6), new THREE.MeshLambertMaterial({ color: 0x4a3524, flatShading: true }), (x, z) => {
       const k = rnd(0.7, 1.3);
+      const gy = terrainHeight(x, z);
       if (Math.hypot(x, z) > 10) obstacles.push({ x: x, z: z, r: 0.4 * k });
-      return m.compose(p.set(x, 0.25 * k, z), q.identity(), s.set(k, k, k));
+      return m.compose(p.set(x, gy + 0.25 * k, z), q.identity(), s.set(k, k, k));
     });
     // поваленные бревна
     put(40, new THREE.CylinderGeometry(0.22, 0.22, 2.6, 6), new THREE.MeshLambertMaterial({ color: 0x4a3a28, flatShading: true }), (x, z) =>
-      m.compose(p.set(x, 0.2, z), q.setFromEuler(eu.set(0, rnd(0, 6.28), Math.PI / 2)), s.set(1, rnd(0.7, 1.4), 1)));
-    // цветы (сильно урезано — были 1500 draw-инстансов ради красоты)
+      m.compose(p.set(x, terrainHeight(x, z) + 0.2, z), q.setFromEuler(eu.set(0, rnd(0, 6.28), Math.PI / 2)), s.set(1, rnd(0.7, 1.4), 1)));
+    // цветы
     put(250, new THREE.SphereGeometry(0.09, 4, 3), new THREE.MeshBasicMaterial({ color: 0xffffff }), (x, z) =>
-      m.compose(p.set(x, rnd(0.12, 0.3), z), q.identity(), s.set(1, 1, 1)), [0xd05aa0, 0xe0d060, 0xe0e0ff, 0xd07040, 0x9a70e0]);
+      m.compose(p.set(x, terrainHeight(x, z) + rnd(0.12, 0.3), z), q.identity(), s.set(1, 1, 1)), [0xd05aa0, 0xe0d060, 0xe0e0ff, 0xd07040, 0x9a70e0]);
     // светящиеся грибы
     put(120, new THREE.SphereGeometry(0.12, 5, 4), new THREE.MeshBasicMaterial({ color: 0xffffff }), (x, z) => {
       const k = rnd(0.7, 1.6);
-      return m.compose(p.set(x, 0.08 * k, z), q.identity(), s.set(k, k * 0.6, k));
+      return m.compose(p.set(x, terrainHeight(x, z) + 0.08 * k, z), q.identity(), s.set(k, k * 0.6, k));
     }, [0x55ffd0, 0x66e0ff, 0xb08cff]);
 
     // светлячки (больше возле реки)
@@ -1112,7 +1235,7 @@
       let x, z;
       if (Math.random() < 0.6) { z = rnd(-lim, lim); x = riverX(z) + rnd(-9, 9); }
       else { x = rnd(-lim, lim); z = rnd(-lim, lim); }
-      fireflyBase.push({ x: x, y: rnd(0.4, 2.6), z: z, ph: rnd(0, 6.28) });
+      fireflyBase.push({ x: x, y: terrainHeight(x, z) + rnd(0.4, 2.6), z: z, ph: rnd(0, 6.28) });
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(arr, 3));
@@ -1123,10 +1246,10 @@
   }
 
   function freeSpot(minHide) {
-    const lim = MAP_SIZE * 0.88;
+    const lim = PLAY_LIM;
     for (let t = 0; t < 40; t++) {
       const x = (Math.random() * 2 - 1) * lim, z = (Math.random() * 2 - 1) * lim;
-      if (Math.hypot(x, z) < 14 || inWater(x, z, 5)) continue;
+      if (!inArena(x, z) || Math.hypot(x, z) < 14 || inWater(x, z, 5)) continue;
       if (hideSpots.some(h => Math.hypot(x - h.x, z - h.z) < minHide)) continue;
       if (obstacles.some(o => o.r > 1.5 && Math.hypot(x - o.x, z - o.z) < o.r + 3)) continue;
       return [x, z];
@@ -1149,59 +1272,162 @@
     const leaf2 = mk(new THREE.ConeGeometry(1, 1, 5), 0x254a2a);
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3();
     treeData.forEach((t, i) => {
-      trunk.setMatrixAt(i, m.compose(p.set(t.x, 0.7, t.z), q, s.set(1, 1, 1)));
-      leaf1.setMatrixAt(i, m.compose(p.set(t.x, 1.4 + t.h * 0.4, t.z), q, s.set(t.w, t.h, t.w)));
+      const gy = terrainHeight(t.x, t.z);
+      trunk.setMatrixAt(i, m.compose(p.set(t.x, gy + 0.7, t.z), q, s.set(1, 1, 1)));
+      leaf1.setMatrixAt(i, m.compose(p.set(t.x, gy + 1.4 + t.h * 0.4, t.z), q, s.set(t.w, t.h, t.w)));
       const k = t.two ? 1 : 0.001;
-      leaf2.setMatrixAt(i, m.compose(p.set(t.x, 1.8 + t.h * 0.55, t.z), q, s.set(t.w * 0.7 * k, t.h * 0.7 * k, t.w * 0.7 * k)));
+      leaf2.setMatrixAt(i, m.compose(p.set(t.x, gy + 1.8 + t.h * 0.55, t.z), q, s.set(t.w * 0.7 * k, t.h * 0.7 * k, t.w * 0.7 * k)));
     });
     [trunk, leaf1, leaf2].forEach(im => { im.instanceMatrix.needsUpdate = true; });
   }
 
-  // Трава, камыш у реки и мелкие кусты-декор (без хитбоксов)
+  // Трава разнообразная: несколько форм + instanceColor
   function buildFlora() {
-    const lim = MAP_SIZE * 0.93;
+    const lim = PLAY_LIM;
+    const dens = maxMode ? 1.85 : 1;
     const rnd = (a, b) => a + Math.random() * (b - a);
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3();
-    function scatter(n, geo, color, emissive, sMin, sMax, hy, bank) {
-      const im = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial({ color: color, emissive: emissive, flatShading: true }), n);
-      im.frustumCulled = false;
-      for (let i = 0; i < n; i++) {
+    const eu = new THREE.Euler();
+    const col = new THREE.Color();
+    const GRASS_COLS = [0x1a4a1c, 0x245528, 0x1e3f18, 0x2d5a24, 0x163818, 0x2a4a20, 0x1f4a28, 0x284820];
+    function scatterGrass(n, geo, sMin, sMax, hy, bank, lean) {
+      n = Math.floor(n * dens);
+      const im = new THREE.InstancedMesh(
+        geo,
+        new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0x0a1a0a, flatShading: true }),
+        n
+      );
+      im.frustumCulled = true;
+      let placed = 0;
+      for (let i = 0; i < n * 3 && placed < n; i++) {
         let x, z, t = 0;
         do {
-          if (bank) { z = rnd(-lim, lim); x = riverX(z) + (Math.random() < 0.5 ? -1 : 1) * rnd(3.7, 7.5); }
+          if (bank) { z = rnd(-lim, lim); x = riverX(z) + (Math.random() < 0.5 ? -1 : 1) * rnd(3.8, 8); }
           else { x = rnd(-lim, lim); z = rnd(-lim, lim); }
-        } while (!bank && inWater(x, z, 0.3) && ++t < 6);
+        } while ((!inArena(x, z) || (!bank && inWater(x, z, 0.4))) && ++t < 8);
+        if (!inArena(x, z)) continue;
         const k = rnd(sMin, sMax);
-        im.setMatrixAt(i, m.compose(p.set(x, k * hy * 0.5, z), q, s.set(k, k * hy, k)));
+        const gy = terrainHeight(x, z);
+        if (gy < -0.15 && !bank) continue;
+        eu.set(lean ? rnd(-0.25, 0.25) : 0, rnd(0, 6.28), lean ? rnd(-0.15, 0.15) : 0);
+        q.setFromEuler(eu);
+        im.setMatrixAt(placed, m.compose(p.set(x, gy + k * hy * 0.45, z), q, s.set(k * rnd(0.7, 1.2), k * hy, k * rnd(0.7, 1.2))));
+        im.setColorAt(placed, col.setHex(GRASS_COLS[(Math.random() * GRASS_COLS.length) | 0]));
+        placed++;
       }
+      im.count = placed;
       im.instanceMatrix.needsUpdate = true;
+      if (im.instanceColor) im.instanceColor.needsUpdate = true;
       scene.add(im);
     }
-    scatter(2200, new THREE.ConeGeometry(0.16, 1, 4), 0x2f7a2f, 0x0c2e0c, 0.5, 1.2, 0.9, false);
-    scatter(600, new THREE.ConeGeometry(0.12, 1, 4), 0x4a8a3a, 0x12320e, 1.0, 2.0, 1.2, true);
-    scatter(280, new THREE.SphereGeometry(1, 5, 4), 0x1f5a25, 0x0a280c, 0.5, 1.1, 0.7, false);
+    scatterGrass(1600, new THREE.ConeGeometry(0.14, 1, 4), 0.45, 1.0, 0.7, false, true);
+    scatterGrass(900, new THREE.ConeGeometry(0.12, 1, 5), 0.7, 1.4, 1.0, false, true);
+    scatterGrass(400, new THREE.ConeGeometry(0.18, 1, 4), 0.9, 1.6, 1.35, false, true);
+    scatterGrass(500, new THREE.ConeGeometry(0.1, 1, 4), 1.1, 2.2, 1.5, true, true);
+    scatterGrass(220, new THREE.SphereGeometry(1, 5, 4), 0.4, 0.9, 0.55, false, false);
   }
 
-  // Река + мосты
+  // Река: тёмная вода (не «ледяная плита» от фонаря), явное русло
   function buildRiver() {
-    const pos = [], idx = [];
+    const pos = [], idx = [], cols = [];
     let n = 0;
-    for (let z = -MAP_SIZE; z <= MAP_SIZE; z += 2) {
+    for (let z = -MAP_SIZE; z <= MAP_SIZE; z += 2.5) {
       const cx = riverX(z);
-      pos.push(cx - 3.5, 0.05, z, cx + 3.5, 0.05, z);
-      if (n > 0) { const a = (n - 1) * 2; idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
+      const row = [
+        [cx - 4.0, terrainHeight(cx - 4.0, z) * 0.3 - 0.15],
+        [cx - 2.0, -0.7],
+        [cx, -1.2],
+        [cx + 2.0, -0.7],
+        [cx + 4.0, terrainHeight(cx + 4.0, z) * 0.3 - 0.15]
+      ];
+      for (let k = 0; k < 5; k++) {
+        pos.push(row[k][0], row[k][1] + 0.12, z);
+        // тёмно-синяя вода, центр чуть глубже по цвету
+        if (k === 2) cols.push(0.04, 0.12, 0.28);
+        else if (k === 1 || k === 3) cols.push(0.05, 0.14, 0.26);
+        else cols.push(0.06, 0.12, 0.2);
+      }
+      if (n > 0) {
+        const a = (n - 1) * 5;
+        for (let k = 0; k < 4; k++) {
+          idx.push(a + k, a + 5 + k, a + k + 1, a + k + 1, a + 5 + k, a + 5 + k + 1);
+        }
+      }
       n++;
     }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
     g.setIndex(idx);
     g.computeVertexNormals();
-    scene.add(new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color: 0x1f5a99, emissive: 0x0a2a4a })));
+    // MeshBasic — фонарь не выбеливает реку в голубой лёд
+    scene.add(new THREE.Mesh(g, new THREE.MeshBasicMaterial({
+      vertexColors: true, transparent: true, opacity: 0.82, depthWrite: true
+    })));
+    // тёмное дно
+    const bedPos = [], bedIdx = [];
+    let bn = 0;
+    for (let z = -MAP_SIZE; z <= MAP_SIZE; z += 3) {
+      const cx = riverX(z);
+      bedPos.push(cx - 3.4, -1.35, z, cx + 3.4, -1.35, z);
+      if (bn > 0) {
+        const a = (bn - 1) * 2;
+        bedIdx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
+      }
+      bn++;
+    }
+    const bg = new THREE.BufferGeometry();
+    bg.setAttribute('position', new THREE.Float32BufferAttribute(bedPos, 3));
+    bg.setIndex(bedIdx);
+    bg.computeVertexNormals();
+    scene.add(new THREE.Mesh(bg, new THREE.MeshLambertMaterial({ color: 0x12100c, flatShading: true })));
+    // кайма берега (тёмная грязь)
+    const bankPos = [], bankIdx = [];
+    let bkn = 0;
+    for (let z = -MAP_SIZE; z <= MAP_SIZE; z += 3) {
+      const cx = riverX(z);
+      bankPos.push(cx - 5.0, 0.02, z, cx - 3.6, -0.25, z, cx + 3.6, -0.25, z, cx + 5.0, 0.02, z);
+      if (bkn > 0) {
+        const a = (bkn - 1) * 4;
+        bankIdx.push(a, a + 4, a + 1, a + 1, a + 4, a + 5);
+        bankIdx.push(a + 2, a + 6, a + 3, a + 3, a + 6, a + 7);
+      }
+      bkn++;
+    }
+    const bankG = new THREE.BufferGeometry();
+    bankG.setAttribute('position', new THREE.Float32BufferAttribute(bankPos, 3));
+    bankG.setIndex(bankIdx);
+    bankG.computeVertexNormals();
+    scene.add(new THREE.Mesh(bankG, new THREE.MeshLambertMaterial({ color: 0x2a2418, flatShading: true })));
+
     const bridgeMat = new THREE.MeshLambertMaterial({ color: 0x5a4632, emissive: 0x150f0a, flatShading: true });
-    BRIDGES.forEach(b => {
-      const br = new THREE.Mesh(new THREE.BoxGeometry(10, 0.25, 6.4), bridgeMat);
-      br.position.set(riverX(b), 0.12, b);
-      scene.add(br);
+    const railMat = new THREE.MeshLambertMaterial({ color: 0x3a2e22, flatShading: true });
+    BRIDGES.forEach(function(b) {
+      if (!inArena(riverX(b), b)) return;
+      const cx = riverX(b);
+      // касательная реки: dx/dz ≈ 0.4*cos(...)
+      const slope = 0.4 * Math.cos(b / 30 + 0.5);
+      // мост поперёк течения (перпендикуляр к (slope,1))
+      const yaw = Math.atan2(1, -slope);
+      const g = new THREE.Group();
+      // настил
+      const deck = new THREE.Mesh(new THREE.BoxGeometry(12, 0.28, 5.0), bridgeMat);
+      deck.position.y = 0.14;
+      g.add(deck);
+      // перила
+      [-2.3, 2.3].forEach(function(side) {
+        const rail = new THREE.Mesh(new THREE.BoxGeometry(11.5, 0.12, 0.12), railMat);
+        rail.position.set(0, 0.55, side);
+        g.add(rail);
+        for (let t = -5; t <= 5; t += 2.5) {
+          const post = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.5, 0.12), railMat);
+          post.position.set(t, 0.35, side);
+          g.add(post);
+        }
+      });
+      g.position.set(cx, 0.05, b);
+      g.rotation.y = yaw;
+      scene.add(g);
     });
   }
 
@@ -1498,7 +1724,7 @@
         stateTimer: 0,
         targetYaw: 0
       };
-      e.mesh.position.set(e.x, 0, e.z);
+      e.mesh.position.set(e.x, groundY(e.x, e.z), e.z);
       scene.add(e.mesh);
       attachBotFlash(e, false);
       entities.push(e);
@@ -1540,7 +1766,7 @@
         stateTimer: 0,
         targetYaw: 0
       };
-      e.mesh.position.set(e.x, 0, e.z);
+      e.mesh.position.set(e.x, groundY(e.x, e.z), e.z);
       scene.add(e.mesh);
       attachBotFlash(e, false);
       entities.push(e);
@@ -1563,7 +1789,7 @@
         stateTimer: 0,
         targetYaw: 0
       };
-      e.mesh.position.set(e.x, 0, e.z);
+      e.mesh.position.set(e.x, groundY(e.x, e.z), e.z);
       scene.add(e.mesh);
       attachBotFlash(e, true);
       entities.push(e);
@@ -1598,7 +1824,7 @@
         stateTimer: 0,
         targetYaw: 0
       };
-      e.mesh.position.set(e.x, 0, e.z);
+      e.mesh.position.set(e.x, groundY(e.x, e.z), e.z);
       scene.add(e.mesh);
       attachBotFlash(e, true);
       entities.push(e);
@@ -1621,7 +1847,7 @@
         stateTimer: 0,
         targetYaw: 0
       };
-      e.mesh.position.set(e.x, 0, e.z);
+      e.mesh.position.set(e.x, groundY(e.x, e.z), e.z);
       scene.add(e.mesh);
       attachBotFlash(e, true);
       entities.push(e);
@@ -1867,7 +2093,7 @@
     hidePressed = false;
     const hbEl = document.getElementById('hideBtn');
     if (hbEl) hbEl.classList.remove('active');
-    camera.position.set(player.x, 1.6, player.z);
+    camera.position.set(player.x, 1.6 + groundY(player.x, player.z), player.z);
   }
 
   function updatePlayer(dt) {
@@ -1875,7 +2101,9 @@
 
     if (player.sprintCd > 0) {
       player.sprintCd -= dt;
-      if (player.sprintCd <= 0) player.stamina = 1;
+      // стамина восстанавливается ровно за время кулдауна (не «кнопка дольше бара»)
+      player.stamina = Math.min(1, 1 - Math.max(0, player.sprintCd) / MY_SPRINT_CD);
+      if (player.sprintCd <= 0) { player.sprintCd = 0; player.stamina = 1; }
     }
 
     if (cheats.superInf) superCd = 0;
@@ -1980,7 +2208,7 @@
     // запоминаем, в каком укрытии сидим
     if (isHidden) { if (!hiddenSpot) hiddenSpot = nearSpot; } else { hiddenSpot = null; }
 
-    camera.position.set(player.x, 1.6, player.z);
+    camera.position.set(player.x, 1.6 + groundY(player.x, player.z), player.z);
     camera.rotation.order = 'YXZ';
     camera.rotation.y = player.yaw;
     camera.rotation.x = player.pitch;
@@ -2022,11 +2250,11 @@
       const e = entities[i];
       if (!e.alive) continue;
 
-      // дальние боты: полный ИИ раз в 2–3 кадра (меньше микрофризов)
+      // дальние боты: полный ИИ реже; фаза у каждого своя — без пика раз в 3 кадра
       const distP = Math.hypot(e.x - px, e.z - pz);
       e._nearPlayer = distP < 45;
-      if (!e._nearPlayer && ((i + _aiTick) % 3) !== 0) {
-        // только доезд по уже выбранному курсу
+      if (e._aiPhase == null) e._aiPhase = i % 4;
+      if (!e._nearPlayer && ((_aiTick + e._aiPhase) % 4) !== 0) {
         if (e._lastFx != null) {
           let speed = PLAYER_SPEED * (e.isCatcher ? CATCHER_SPEED_MULT : 1) * 0.85;
           e.x += e._lastFx * speed * dt;
@@ -2034,10 +2262,10 @@
           const bound = arenaHalf - 0.5;
           e.x = Math.max(-bound, Math.min(bound, e.x));
           e.z = Math.max(-bound, Math.min(bound, e.z));
-          e.mesh.position.set(e.x, 0, e.z);
+          e.mesh.position.set(e.x, groundY(e.x, e.z), e.z);
           applySmoothYaw(e, dt);
         }
-        updateBotVisualLOD(e);
+        if ((_aiTick + e._aiPhase) % 2 === 0) updateBotVisualLOD(e);
         continue;
       }
 
@@ -2064,7 +2292,7 @@
       // Во время форы ловцы стоят на месте
       if ((e.isCatcher && !catchersActive) || (e.isPurple && !purplesActive)) {
         setBotFlash(e, false);
-        e.mesh.position.set(e.x, 0, e.z);
+        e.mesh.position.set(e.x, groundY(e.x, e.z), e.z);
         applySmoothYaw(e, dt);
         updateBotVisualLOD(e);
         continue;
@@ -2146,7 +2374,7 @@
         const boundB = arenaHalf - 0.5;
         e.x = Math.max(-boundB, Math.min(boundB, e.x));
         e.z = Math.max(-boundB, Math.min(boundB, e.z));
-        e.mesh.position.set(e.x, 0, e.z);
+        e.mesh.position.set(e.x, groundY(e.x, e.z), e.z);
         applySmoothYaw(e, dt);
         updateBotVisualLOD(e);
         // ловят как обычные ловцы
@@ -2619,7 +2847,7 @@
 
       e._lastFx = Math.sin(e.yaw);
       e._lastFz = Math.cos(e.yaw);
-      e.mesh.position.set(e.x, 0, e.z);
+      e.mesh.position.set(e.x, groundY(e.x, e.z), e.z);
       applySmoothYaw(e, dt);
       updateBotVisualLOD(e);
 
@@ -2947,9 +3175,9 @@
         updateFireflies(dt);
       }
     }
-    // RGB-стена: видна только рядом с границей, opacity растёт при приближении
-    if (zoneWalls && player) {
-      zoneHue = (zoneHue + dt * 0.35) % 1;
+    // RGB-стена: видна только рядом с границей (раз в 2 кадра — меньше CPU)
+    if (zoneWalls && player && ((_aiTick & 1) === 0)) {
+      zoneHue = (zoneHue + dt * 0.7) % 1;
       const edgeDist = Math.min(
         arenaHalf - Math.abs(player.x),
         arenaHalf - Math.abs(player.z)
@@ -2996,6 +3224,8 @@
   });
 
   function startGame() {
+    const mt = document.getElementById('maxToggle');
+    maxMode = !!(mt && mt.checked);
     document.getElementById('startScreen').style.display = 'none';
     document.getElementById('ui').style.display = 'block';
     init();
@@ -3014,10 +3244,42 @@
       r.querySelector('b').textContent = cheats[k] ? 'ВКЛ' : 'ВЫКЛ';
     });
   }
-  document.getElementById('cheatBtn').addEventListener('click', function() {
+  const CHEAT_PASS = '14886969';
+  let cheatsUnlocked = false;
+  function openCheatPanel() {
     cheatOpen = true;
-    refreshCheatUI();
     document.getElementById('cheatPanel').style.display = 'flex';
+    if (cheatsUnlocked) {
+      document.getElementById('cheatAuth').style.display = 'none';
+      document.getElementById('cheatBody').style.display = 'block';
+      refreshCheatUI();
+    } else {
+      document.getElementById('cheatAuth').style.display = 'block';
+      document.getElementById('cheatBody').style.display = 'none';
+      document.getElementById('cheatPassErr').style.display = 'none';
+      const inp = document.getElementById('cheatPass');
+      inp.value = '';
+      setTimeout(function() { inp.focus(); }, 50);
+    }
+  }
+  function tryCheatPass() {
+    const inp = document.getElementById('cheatPass');
+    if ((inp.value || '') === CHEAT_PASS) {
+      cheatsUnlocked = true;
+      document.getElementById('cheatAuth').style.display = 'none';
+      document.getElementById('cheatBody').style.display = 'block';
+      document.getElementById('cheatPassErr').style.display = 'none';
+      refreshCheatUI();
+    } else {
+      document.getElementById('cheatPassErr').style.display = 'block';
+      inp.value = '';
+      inp.focus();
+    }
+  }
+  document.getElementById('cheatBtn').addEventListener('click', openCheatPanel);
+  document.getElementById('cheatPassOk').addEventListener('click', tryCheatPass);
+  document.getElementById('cheatPass').addEventListener('keydown', function(e) {
+    if (e.key === 'Enter') { e.preventDefault(); tryCheatPass(); }
   });
   document.getElementById('cheatClose').addEventListener('click', function() {
     cheatOpen = false;
@@ -3025,6 +3287,7 @@
   });
   document.querySelectorAll('#cheatBox .crow').forEach(function(r) {
     r.addEventListener('click', function() {
+      if (!cheatsUnlocked) return;
       const k = r.getAttribute('data-cheat');
       cheats[k] = !cheats[k];
       if (k === 'map' && !cheats.map) document.getElementById('fullmapOverlay').style.display = 'none';
