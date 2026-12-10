@@ -285,6 +285,13 @@
     }
     .menu-option input { flex: 0 0 19px; width: 19px; height: 19px; margin: 0; accent-color: #4ade80; }
     .menu-option span { flex: 1; }
+    #fsBtn {
+      width: 100%; padding: 12px; border-radius: 10px; font-size: 14px; font-weight: 800;
+      border: 1px solid rgba(255,255,255,.28); background: rgba(255,255,255,.08); color: #fff;
+      -webkit-tap-highlight-color: transparent;
+    }
+    #fsBtn:active { transform: scale(0.98); }
+    #fsHint { margin: 8px 0 0; min-height: 0; }
 
 </style>
 </head>
@@ -306,7 +313,7 @@
     </label>
     <label class="menu-option">
       <input id="mallMapToggle" type="checkbox" />
-      <span><b>ТЦ</b> — огромный торговый центр с магазинами и галереями</span>
+      <span><b>Бэкрумс</b> — бесконечные жёлтые комнаты, темнота, продуманные пути</span>
     </label>
   </div>
 
@@ -342,6 +349,11 @@
       <input id="pocoFlashToggle" type="checkbox" />
       <span><b>Фонарь POCO</b> — бесконечный заряд и сверхмощный широкий луч</span>
     </label>
+  </div>
+  <div class="menu-section">
+    <div class="menu-section-title">ЭКРАН</div>
+    <button id="fsBtn" type="button">⛶ Полный экран</button>
+    <div id="fsHint" class="menu-section-hint"></div>
   </div>
   <button id="startBtn">НАЧАТЬ</button>
   <p style="margin-top:8px;font-size:11px;opacity:.5">Прокрути меню вверх или вниз, чтобы увидеть все настройки.</p>
@@ -447,6 +459,7 @@
   let playAsZombie = false; // игрок заражён и теперь играет за зомби
   let zombieMode = false;
   let lightPlusMode = false;
+  let botLightPool = [];
   let pocoFlashMode = false;
   const ZOMBIE_SPEED_MULT = 1.7; // зомби заметно быстрее обычного игрока
   const ZOMBIE_CATCH = 1.75;
@@ -567,7 +580,7 @@
   // на воде стоим на поверхности, не проваливаемся на дно
   function groundY(x, z) {
     const h = sampleHeight(x, z);
-    if (mallMap) return false;
+    if (mallMap) return 0;
     if (experimentalMap) {
       // в низинах ходим по «воде»
       if (h < 0.4) return Math.max(h, Math.min(0.55, h + 0.12));
@@ -702,6 +715,13 @@
     camera.add(flashLight);
     camera.add(flashLight.target);
     scene.add(camera);
+    // пул из 3 «настоящих» светильников: переезжают к ближайшим ботам с фонарём
+    botLightPool = [];
+    for (let bi = 0; bi < (zombieMode ? 0 : 3); bi++) { // в зомби-режиме «сильных» фонарей нет — пул не нужен
+      const bl = new THREE.PointLight(0xfff0d0, 0, 14, 1.5);
+      scene.add(bl);
+      botLightPool.push(bl);
+    }
     flashlightOn = false;
     battery = FLASH_MAX;
 
@@ -869,10 +889,16 @@
       for (let i = 0; i < 40; i++) { const sp = freeSpot(5); if (sp) createTrashBin(sp[0], sp[1]); }
     }
 
-    if (mallMap) createMall();
-
-    // Забор по периметру
-    createFence();
+    if (mallMap) {
+      createMall();
+      const hx = (typeof window.__brHalfX === 'number') ? window.__brHalfX : 150;
+      const hz = (typeof window.__brHalfZ === 'number') ? window.__brHalfZ : 120;
+      arenaHalf = Math.max(hx, hz);
+      createFence(arenaHalf);
+      lastFenceRebuild = arenaHalf;
+    } else {
+      createFence();
+    }
 
     spawnEntities();
     if (!experimentalMap && !mallMap) {
@@ -1110,69 +1136,225 @@
   }
 
   function createMall() {
-    // Огромный одноэтажный ТЦ: открытая крыша, чтобы игрок видел пространство.
-    const mall = new THREE.Group();
-    const floorMat = new THREE.MeshLambertMaterial({ color: 0x777b82 });
-    const wallMat = new THREE.MeshLambertMaterial({ color: 0x9da4ad });
-    const glassMat = new THREE.MeshLambertMaterial({ color: 0x31566a, transparent: true, opacity: 0.62 });
-    const darkMat = new THREE.MeshLambertMaterial({ color: 0x252a32 });
-    const signMats = [0xff5d73, 0x4ca6ff, 0xffc857, 0x70d6a5, 0xc49bff].map(c => new THREE.MeshLambertMaterial({ color: c, emissive: c, emissiveIntensity: 0.16 }));
-    const floor = new THREE.Mesh(new THREE.BoxGeometry(174, 0.5, 142), floorMat);
-    floor.position.y = -0.28; mall.add(floor);
-    // наружные стены и фасадные витрины
-    function mallBoxObstacle(x, z, halfX, halfZ) {
-      obstacles.push({ x, z, halfX, halfZ, type: 'box', r: Math.hypot(halfX, halfZ) });
+    // Бэкрумс: большой настоящий лабиринт (DFS) + несколько залов, тонкие стены, без света, без сужения
+    const br = new THREE.Group();
+    const wallMat = new THREE.MeshLambertMaterial({ color: 0xc9b87a, flatShading: true });
+    const wallMat2 = new THREE.MeshLambertMaterial({ color: 0xb8a66a, flatShading: true });
+    const floorMat = new THREE.MeshLambertMaterial({ color: 0x8a7a4a, flatShading: true });
+    const ceilMat = new THREE.MeshLambertMaterial({ color: 0xd8d0b0, flatShading: true });
+    const darkMat = new THREE.MeshLambertMaterial({ color: 0x5a5030, flatShading: true });
+    const brokenMat = new THREE.MeshBasicMaterial({ color: 0x2a2818 });
+
+    // плотная сетка → узкие коридоры, большая карта, много развилок
+    const COLS = 56;
+    const ROWS = 48;
+    const CELL = 7.0;          // узкий проход
+    const WALL_T = 0.36;
+    const H = 3.6;
+    const mapW = COLS * CELL;
+    const mapD = ROWS * CELL;
+    const originX = -mapW * 0.5;
+    const originZ = -mapD * 0.5;
+
+    // границы для спавна / арены
+    window.__brHalfX = mapW * 0.5 - 2;
+    window.__brHalfZ = mapD * 0.5 - 2;
+
+    function boxObs(x, z, halfX, halfZ) {
+      obstacles.push({ x: x, z: z, halfX: halfX, halfZ: halfZ, type: 'box', r: Math.hypot(halfX, halfZ) });
     }
-    function wall(x,z,w,d,h,mat) {
-      const m = new THREE.Mesh(new THREE.BoxGeometry(w,h,d), mat || wallMat);
-      m.position.set(x,h/2,z); mall.add(m);
-      mallBoxObstacle(x, z, w / 2, d / 2);
+    const brWallMeshes = [];
+    function addWall(x, z, w, d, mat) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, H, d), mat || wallMat);
+      m.position.set(x, H * 0.5, z);
+      br.add(m);
+      brWallMeshes.push(m);
+      boxObs(x, z, w * 0.5, d * 0.5);
     }
-    wall(0,-71,174,1.2,9); wall(-87,0,1.2,142,9); wall(87,0,1.2,142,9);
-    wall(-52,71,70,1.2,9); wall(52,71,70,1.2,9);
-    // Входная стеклянная галерея
-    const glass = new THREE.Mesh(new THREE.BoxGeometry(34,6,0.35), glassMat); glass.position.set(0,3,70.2); mall.add(glass);
-    mallBoxObstacle(0, 70.2, 17, 0.3);
-    // центральный атриум и длинные коридоры
-    const atrium = new THREE.Mesh(new THREE.BoxGeometry(34,0.08,30), darkMat); atrium.position.set(0,0.02,0); mall.add(atrium);
-    // Магазинные блоки по обеим сторонам галереи
-    const rows = [-48,-25,25,48];
-    rows.forEach((z,ri) => {
-      for (let x=-68; x<=68; x+=34) {
-        if (Math.abs(x)<18 && Math.abs(z)<30) continue;
-        const w=24, d=13;
-        const shop = new THREE.Mesh(new THREE.BoxGeometry(w,5.2,d), wallMat);
-        shop.position.set(x,2.6,z); mall.add(shop);
-        // Витрина и яркая вывеска обращены к центральной галерее
-        const faceZ = z + (z<0 ? d/2+0.12 : -d/2-0.12);
-        const win = new THREE.Mesh(new THREE.BoxGeometry(w*0.72,2.5,0.18), glassMat);
-        win.position.set(x,1.8,faceZ); mall.add(win);
-        const sign = new THREE.Mesh(new THREE.BoxGeometry(w*0.72,0.8,0.35), signMats[(ri+Math.round((x+68)/34))%signMats.length]);
-        sign.position.set(x,4.7,faceZ); mall.add(sign);
-        mallBoxObstacle(x, z, w / 2, d / 2);
+
+    // пол / потолок
+    const floor = new THREE.Mesh(new THREE.BoxGeometry(mapW + 4, 0.35, mapD + 4), floorMat);
+    floor.position.y = -0.17;
+    br.add(floor);
+    const ceil = new THREE.Mesh(new THREE.BoxGeometry(mapW + 4, 0.25, mapD + 4), ceilMat);
+    ceil.position.y = H + 0.12;
+    br.add(ceil);
+
+    // --- генерация лабиринта: recursive backtracker ---
+    // hWall[r][c] = стена между (c,r-1) и (c,r)  → вдоль X, r = 0..ROWS
+    // vWall[r][c] = стена между (c-1,r) и (c,r)    → вдоль Z, c = 0..COLS
+    const hWall = [];
+    const vWall = [];
+    for (let r = 0; r <= ROWS; r++) {
+      hWall[r] = [];
+      for (let c = 0; c < COLS; c++) hWall[r][c] = true;
+    }
+    for (let r = 0; r < ROWS; r++) {
+      vWall[r] = [];
+      for (let c = 0; c <= COLS; c++) vWall[r][c] = true;
+    }
+    const vis = [];
+    for (let r = 0; r < ROWS; r++) {
+      vis[r] = [];
+      for (let c = 0; c < COLS; c++) vis[r][c] = false;
+    }
+    const stack = [[(COLS / 2) | 0, (ROWS / 2) | 0]];
+    vis[stack[0][1]][stack[0][0]] = true;
+    let visited = 1;
+    const total = COLS * ROWS;
+    while (visited < total) {
+      const cur = stack[stack.length - 1];
+      const cx = cur[0], cy = cur[1];
+      const dirs = [];
+      if (cy > 0 && !vis[cy - 1][cx]) dirs.push([0, -1]);
+      if (cy < ROWS - 1 && !vis[cy + 1][cx]) dirs.push([0, 1]);
+      if (cx > 0 && !vis[cy][cx - 1]) dirs.push([-1, 0]);
+      if (cx < COLS - 1 && !vis[cy][cx + 1]) dirs.push([1, 0]);
+      if (!dirs.length) { stack.pop(); continue; }
+      const d = dirs[(Math.random() * dirs.length) | 0];
+      const nx = cx + d[0], ny = cy + d[1];
+      // убрать стену между cur и next
+      if (d[1] === -1) hWall[cy][cx] = false;
+      else if (d[1] === 1) hWall[ny][nx] = false;
+      else if (d[0] === -1) vWall[cy][cx] = false;
+      else vWall[ny][nx] = false;
+      vis[ny][nx] = true;
+      stack.push([nx, ny]);
+      visited++;
+    }
+
+    // много дополнительных проходов → развилки и петли
+    const extra = Math.floor(COLS * ROWS * 0.14);
+    for (let i = 0; i < extra; i++) {
+      if (Math.random() < 0.5) {
+        const r = 1 + ((Math.random() * (ROWS - 1)) | 0);
+        const c = (Math.random() * COLS) | 0;
+        hWall[r][c] = false;
+      } else {
+        const r = (Math.random() * ROWS) | 0;
+        const c = 1 + ((Math.random() * (COLS - 1)) | 0);
+        vWall[r][c] = false;
+      }
+    }
+    // T-развилки: в случайных клетках открываем 3 направления
+    for (let i = 0; i < Math.floor(COLS * ROWS * 0.04); i++) {
+      const c = 2 + ((Math.random() * (COLS - 4)) | 0);
+      const r = 2 + ((Math.random() * (ROWS - 4)) | 0);
+      const opts = [
+        function() { hWall[r][c] = false; },
+        function() { hWall[r + 1][c] = false; },
+        function() { vWall[r][c] = false; },
+        function() { vWall[r][c + 1] = false; }
+      ];
+      // открыть 3 из 4
+      for (let k = opts.length - 1; k > 0; k--) {
+        const j = (Math.random() * (k + 1)) | 0;
+        const t = opts[k]; opts[k] = opts[j]; opts[j] = t;
+      }
+      opts[0](); opts[1](); opts[2]();
+    }
+
+    // небольшие залы 2×2
+    const halls = [
+      [5, 5], [22, 6], [40, 5], [50, 8],
+      [6, 36], [24, 34], [42, 35], [50, 30],
+      [14, 20], [30, 18], [46, 22], [20, 28]
+    ];
+    halls.forEach(function(h0) {
+      const hx = h0[0], hy = h0[1];
+      for (let r = hy; r < hy + 2 && r < ROWS; r++) {
+        for (let c = hx; c < hx + 2 && c < COLS; c++) {
+          if (r > hy) hWall[r][c] = false;
+          if (c > hx) vWall[r][c] = false;
+          if (r + 1 <= ROWS) hWall[r + 1][c] = false;
+          if (c + 1 <= COLS) vWall[r][c + 1] = false;
+        }
       }
     });
-    // колонны, скамьи, островки и эскалаторы-декорации
-    for (let x=-75;x<=75;x+=25) for (let z=-62;z<=62;z+=31) {
-      if (Math.abs(x)<20 && Math.abs(z)<20) continue;
-      const col = new THREE.Mesh(new THREE.BoxGeometry(1.5,8,1.5), wallMat);
-      col.position.set(x,4,z); mall.add(col); obstacles.push({x,z,r:1.15});
+
+    // узкие магистрали + параллельные артерии
+    const midC = (COLS / 2) | 0;
+    const midR = (ROWS / 2) | 0;
+    for (let c = 1; c < COLS; c++) hWall[midR][c] = false;
+    for (let r = 1; r < ROWS; r++) vWall[r][midC] = false;
+    const armR = Math.max(2, midR - 10);
+    const armR2 = Math.min(ROWS - 2, midR + 10);
+    const armC = Math.max(2, midC - 12);
+    const armC2 = Math.min(COLS - 2, midC + 12);
+    for (let c = 2; c < COLS - 2; c++) {
+      if (c % 4 !== 0) { hWall[armR][c] = false; hWall[armR2][c] = false; }
     }
-    [-1,1].forEach(side=>{
-      const escalator = new THREE.Mesh(new THREE.BoxGeometry(8,1.1,22), darkMat);
-      escalator.position.set(side*22,0.65,0); escalator.rotation.x=side*0.12; mall.add(escalator);
-      mallBoxObstacle(side * 22, 0, 4.2, 11.2);
-      const rail = new THREE.Mesh(new THREE.BoxGeometry(8.5,0.25,22), glassMat);
-      rail.position.set(side*22,1.45,0); rail.rotation.x=side*0.12; mall.add(rail);
+    for (let r = 2; r < ROWS - 2; r++) {
+      if (r % 4 !== 0) { vWall[r][armC] = false; vWall[r][armC2] = false; }
+    }
+
+    // Навигационная сетка: ИИ знает реальные проходы лабиринта, а не пытается идти сквозь стены.
+    window.__brNav = { cols: COLS, rows: ROWS, cell: CELL, originX: originX, originZ: originZ, hWall: hWall, vWall: vWall };
+    window.__brWallMeshes = brWallMeshes;
+    if (typeof brPathCache !== 'undefined') brPathCache.clear();
+    if (typeof brSightCache !== 'undefined') brSightCache.clear();
+
+    function cellCenter(c, r) {
+      return [originX + (c + 0.5) * CELL, originZ + (r + 0.5) * CELL];
+    }
+
+    // горизонтальные стены
+    for (let r = 0; r <= ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        if (!hWall[r][c]) continue;
+        const x = originX + (c + 0.5) * CELL;
+        const z = originZ + r * CELL;
+        const mat = ((c + r) & 1) ? wallMat : wallMat2;
+        addWall(x, z, CELL + WALL_T * 0.5, WALL_T, mat);
+      }
+    }
+    // вертикальные стены
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c <= COLS; c++) {
+        if (!vWall[r][c]) continue;
+        const x = originX + c * CELL;
+        const z = originZ + (r + 0.5) * CELL;
+        const mat = ((c + r) & 1) ? wallMat2 : wallMat;
+        addWall(x, z, WALL_T, CELL + WALL_T * 0.5, mat);
+      }
+    }
+
+    // колонны в залах
+    halls.forEach(function(h0) {
+      const p = cellCenter(h0[0] + 1, h0[1] + 1);
+      const col = new THREE.Mesh(new THREE.BoxGeometry(1.1, H, 1.1), wallMat2);
+      col.position.set(p[0], H * 0.5, p[1]);
+      br.add(col);
+      brWallMeshes.push(col);
+      obstacles.push({ x: p[0], z: p[1], r: 0.85 });
     });
-    // потолочные световые панели и указатели
-    for(let x=-60;x<=60;x+=30){
-      const panel=new THREE.Mesh(new THREE.BoxGeometry(18,0.25,3),new THREE.MeshBasicMaterial({color:0xffe6ad}));
-      panel.position.set(x,8.5,0); mall.add(panel);
-      const lamp=new THREE.PointLight(0xffdfad,0.65,28,2); lamp.position.set(x,7.8,0); mall.add(lamp);
+
+    // битые панели на потолке (без света)
+    for (let c = 0; c < COLS; c += 2) {
+      for (let r = 0; r < ROWS; r += 2) {
+        if (Math.random() < 0.4) continue;
+        const p = cellCenter(c, r);
+        const panel = new THREE.Mesh(new THREE.BoxGeometry(CELL * 0.7, 0.1, 1.0), Math.random() < 0.3 ? brokenMat : darkMat);
+        panel.position.set(p[0], H - 0.05, p[1]);
+        br.add(panel);
+      }
     }
-    const title = new THREE.Mesh(new THREE.BoxGeometry(26,3,0.7),signMats[1]); title.position.set(0,6.8,69.1); mall.add(title);
-    scene.add(mall);
+
+    // редкий мусор-ориентир
+    for (let i = 0; i < 18; i++) {
+      const c = 1 + ((Math.random() * (COLS - 2)) | 0);
+      const r = 1 + ((Math.random() * (ROWS - 2)) | 0);
+      const p = cellCenter(c, r);
+      const box = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.9, 1.0), darkMat);
+      box.position.set(p[0] + 2.2, 0.45, p[1] - 2.0);
+      br.add(box);
+      brWallMeshes.push(box);
+      obstacles.push({ x: p[0] + 2.2, z: p[1] - 2.0, r: 0.8 });
+    }
+
+    scene.add(br);
+    if (scene.fog) scene.fog.density = 0.11;
+    if (ambientRef) ambientRef.intensity = 0.02;
   }
 
   function createBuilding(x, z, w, d, h, noLight) {
@@ -1300,19 +1482,28 @@
   }
 
   function updateArenaShrink() {
+    // в бэкрумсе границы не сужаются
+    if (mallMap) {
+      const hx = (typeof window.__brHalfX === 'number') ? window.__brHalfX : 150;
+      const hz = (typeof window.__brHalfZ === 'number') ? window.__brHalfZ : 120;
+      arenaHalf = Math.max(hx, hz);
+      return;
+    }
     // медленно сужается после форы до конца раунда
     const elapsed = ROUND_TIME - timeLeft;
-    let target = ARENA_START;
+    const startH = ARENA_START;
+    const minH = ARENA_MIN;
+    let target = startH;
     const shrinkDelay = zombieMode ? 0 : HEADSTART;
     if (elapsed > shrinkDelay) {
       const t = Math.min(1, (elapsed - shrinkDelay) / Math.max(1, ROUND_TIME - shrinkDelay));
       // быстро в начале, медленно к концу
       const ease = 1 - Math.pow(1 - t, 2.4);
-      target = ARENA_START + (ARENA_MIN - ARENA_START) * ease;
+      target = startH + (minH - startH) * ease;
     }
     arenaHalf = target;
     // чем уже арена — тем меньше жёлтых пограничников (лишние «уходят с поста»)
-    const borderFrac = Math.max(0, Math.min(1, (arenaHalf - ARENA_MIN) / (ARENA_START - ARENA_MIN)));
+    const borderFrac = Math.max(0, Math.min(1, (arenaHalf - minH) / Math.max(1, startH - minH)));
     const wantBorder = Math.max(1, Math.round(BORDER_MAX * borderFrac));
     let borderAlive = 0;
     for (let i = 0; i < entities.length; i++) {
@@ -1344,7 +1535,131 @@
   }
 
   // Рулевое управление ботов: обход препятствий, краёв карты, реки и друг друга
+  // Backrooms navigation: cached BFS distance fields over actual open maze passages.
+  const brPathCache = new Map();
+  function brCell(x, z) {
+    const n = window.__brNav;
+    if (!n) return null;
+    const c = Math.max(0, Math.min(n.cols - 1, Math.floor((x - n.originX) / n.cell)));
+    const r = Math.max(0, Math.min(n.rows - 1, Math.floor((z - n.originZ) / n.cell)));
+    return { c: c, r: r, id: r * n.cols + c };
+  }
+  function brDistanceField(goal) {
+    const n = window.__brNav;
+    if (!n || !goal) return null;
+    const key = goal.id;
+    if (brPathCache.has(key)) return brPathCache.get(key);
+    const total = n.cols * n.rows;
+    const dist = new Int16Array(total); dist.fill(-1);
+    const queue = new Int32Array(total);
+    let head = 0, tail = 0;
+    queue[tail++] = goal.id; dist[goal.id] = 0;
+    while (head < tail) {
+      const id = queue[head++], c = id % n.cols, r = (id / n.cols) | 0, nd = dist[id] + 1;
+      const add = (nc, nr, open) => {
+        if (!open || nc < 0 || nr < 0 || nc >= n.cols || nr >= n.rows) return;
+        const ni = nr * n.cols + nc;
+        if (dist[ni] !== -1) return;
+        dist[ni] = nd; queue[tail++] = ni;
+      };
+      add(c, r - 1, r > 0 && !n.hWall[r][c]);
+      add(c, r + 1, r < n.rows - 1 && !n.hWall[r + 1][c]);
+      add(c - 1, r, c > 0 && !n.vWall[r][c]);
+      add(c + 1, r, c < n.cols - 1 && !n.vWall[r][c + 1]);
+    }
+    brPathCache.set(key, dist);
+    if (brPathCache.size > 18) brPathCache.delete(brPathCache.keys().next().value);
+    return dist;
+  }
+  function backroomsRouteVector(e, tx, tz) {
+    const n = window.__brNav;
+    const from = brCell(e.x, e.z), goal = brCell(tx, tz);
+    if (!n || !from || !goal) return [tx - e.x, tz - e.z];
+    if (from.id === goal.id) return [tx - e.x, tz - e.z];
+    const field = brDistanceField(goal);
+    let best = from.id, bestD = field[from.id];
+    const c = from.c, r = from.r;
+    const candidates = [
+      [c, r - 1, r > 0 && !n.hWall[r][c]],
+      [c, r + 1, r < n.rows - 1 && !n.hWall[r + 1][c]],
+      [c - 1, r, c > 0 && !n.vWall[r][c]],
+      [c + 1, r, c < n.cols - 1 && !n.vWall[r][c + 1]]
+    ];
+    for (let i = 0; i < candidates.length; i++) {
+      const a = candidates[i]; if (!a[2]) continue;
+      const id = a[1] * n.cols + a[0], d = field[id];
+      if (d >= 0 && (bestD < 0 || d < bestD)) { bestD = d; best = id; }
+    }
+    if (best === from.id) return [tx - e.x, tz - e.z];
+    const bc = best % n.cols, br = (best / n.cols) | 0;
+    const wx = n.originX + (bc + 0.5) * n.cell;
+    const wz = n.originZ + (br + 0.5) * n.cell;
+    return [wx - e.x, wz - e.z];
+  }
+  const brSightCache = new Map();
+  function backroomsHasSight(ax, az, bx, bz) {
+    const n = window.__brNav;
+    if (!mallMap || !n) return true;
+    const startCell = brCell(ax, az), endCell = brCell(bx, bz);
+    if (!startCell || !endCell) return true;
+    const key = startCell.id < endCell.id ? startCell.id + ':' + endCell.id : endCell.id + ':' + startCell.id;
+    if (brSightCache.has(key)) return brSightCache.get(key);
+    const dx = bx - ax, dz = bz - az;
+    const steps = Math.max(1, Math.ceil(Math.hypot(dx, dz) / 1.1));
+    let prev = startCell;
+    for (let i = 1; i <= steps; i++) {
+      const t = i / steps, cur = brCell(ax + dx * t, az + dz * t);
+      if (!cur || !prev) continue;
+      if (cur.c !== prev.c) {
+        const edge = Math.max(cur.c, prev.c);
+        if (edge >= 0 && edge <= n.cols && n.vWall[prev.r] && n.vWall[prev.r][edge]) { brSightCache.set(key, false); return false; }
+      }
+      if (cur.r !== prev.r) {
+        const edge = Math.max(cur.r, prev.r);
+        if (edge >= 0 && edge <= n.rows && n.hWall[edge] && n.hWall[edge][prev.c]) { brSightCache.set(key, false); return false; }
+      }
+      prev = cur;
+    }
+    brSightCache.set(key, true);
+    if (brSightCache.size > 1400) brSightCache.clear();
+    return true;
+  }
+  function backroomsWallBlocks(ax, ay, az, bx, by, bz) {
+    // Cheap maze-grid occlusion: no per-frame raycasts through thousands of wall meshes.
+    return !!(mallMap && !backroomsHasSight(ax, az, bx, bz));
+  }
+  function backroomsBlink(e, dx, dz) {
+    if (!mallMap || !e || (e.brBlinkCharges || 0) <= 0 || (e.brBlinkCd || 0) > 0) return false;
+    const len = Math.hypot(dx, dz) || 1; dx /= len; dz /= len;
+    // Blink is a discrete phase-step: it deliberately ignores wall collision along the path.
+    // Only the landing point must be clear, so the bot can pass through several partitions.
+    for (let step = 13; step >= 8; step -= 1) {
+      const nx = e.x + dx * step, nz = e.z + dz * step;
+      let blocked = false;
+      forNearbyObs(nx, nz, 0.7, function(o) {
+        if (blocked) return;
+        if (o.type === 'box') {
+          if (nx > o.x - o.halfX - 0.55 && nx < o.x + o.halfX + 0.55 && nz > o.z - o.halfZ - 0.55 && nz < o.z + o.halfZ + 0.55) blocked = true;
+        } else if (Math.hypot(nx - o.x, nz - o.z) < (o.r || 0.5) + 0.55) blocked = true;
+      });
+      if (blocked) continue;
+      e.x = nx; e.z = nz;
+      e.brBlinkCharges--;
+      e.brBlinkCd = 8.5 + Math.random() * 4;
+      e.yaw = Math.atan2(dx, dz);
+      e.brBlinkFlash = 0.22;
+      return true;
+    }
+    e.brBlinkCd = 1.5;
+    return false;
+  }
+
   function steerAvoid(e, fx, fz) {
+    if (mallMap && window.__brNav) {
+      const fl = Math.hypot(fx, fz) || 1;
+      const route = backroomsRouteVector(e, e.x + (fx / fl) * 28, e.z + (fz / fl) * 28);
+      return route;
+    }
     const d0 = Math.hypot(fx, fz) || 1;
     fx /= d0; fz /= d0;
     const dirX = fx, dirZ = fz;
@@ -1730,6 +2045,7 @@
         transparent: true,
         opacity: opacity,
         depthWrite: false,
+        depthTest: true,
         side: THREE.DoubleSide,
         blending: THREE.AdditiveBlending
       }));
@@ -1737,6 +2053,7 @@
       mesh.rotation.x = pitch; // + = вниз (после orient на -Z)
       mesh.visible = false;
       mesh.frustumCulled = true;
+      mesh.renderOrder = 0;
       e.mesh.add(mesh);
       return mesh;
     }
@@ -1759,13 +2076,9 @@
 
     // без реального SpotLight/PointLight на каждого бота — только видимый конус
     // (десятки lights = фризы в Three.js). Ближний «настоящий» свет — из бюджета, max 3.
-    let light = null;
-    if (strong) {
-      light = new THREE.PointLight(0xfff0d0, 0, 14, 1.5);
-      light.position.set(0, 1.4, -1.2);
-      e.mesh.add(light);
-    }
-    e.flashLight = light;
+    // реальный свет — из общего пула botLightPool (3 шт., см. updateFlashLightBudget);
+    // постоянный PointLight на каждом ловце давал ~35 источников в шейдере = фризы
+    e.flashLight = null;
     e.flashOn = false;
     e.flashBat = FLASH_MAX * (0.85 + Math.random() * 0.15);
     e.flashTimer = 0.5 + Math.random() * 2.5;
@@ -1845,22 +2158,33 @@
   }
 
   function updateFlashLightBudget() {
-    const MAX_REAL = 3;
-    let best = [null, null, null];
-    let bestD = [1e9, 1e9, 1e9];
+    const MAX_REAL = botLightPool.length;
+    if (!MAX_REAL) return;
+    const best = [], bestD = [];
     for (let i = 0; i < entities.length; i++) {
       const e = entities[i];
-      if (!e.alive || !e.flashOn || !e.flashLight) continue;
-      e.flashLight.intensity = 0;
-      if (!e.mesh.visible) continue;
+      if (!e.alive || !e.flashOn || !e.flashStrong || !e.mesh.visible) continue;
       const d = Math.hypot(e.x - player.x, e.z - player.z);
       if (d > 28) continue;
-      if (d < bestD[0]) { bestD[2] = bestD[1]; best[2] = best[1]; bestD[1] = bestD[0]; best[1] = best[0]; bestD[0] = d; best[0] = e; }
-      else if (d < bestD[1]) { bestD[2] = bestD[1]; best[2] = best[1]; bestD[1] = d; best[1] = e; }
-      else if (d < bestD[2]) { bestD[2] = d; best[2] = e; }
+      let k = best.length;
+      while (k > 0 && bestD[k - 1] > d) k--;
+      if (k >= MAX_REAL) continue;
+      best.splice(k, 0, e); bestD.splice(k, 0, d);
+      if (best.length > MAX_REAL) { best.pop(); bestD.pop(); }
     }
     for (let i = 0; i < MAX_REAL; i++) {
-      if (best[i] && best[i].flashLight) best[i].flashLight.intensity = best[i].flashStrong ? 3.5 : 1.8;
+      const L = botLightPool[i], e = best[i];
+      if (e) {
+        const yaw = e.visYaw != null ? e.visYaw : (e.yaw || 0);
+        const lx = e.mesh.position.x - Math.sin(yaw) * 1.2;
+        const ly = e.mesh.position.y + 1.4;
+        const lz = e.mesh.position.z - Math.cos(yaw) * 1.2;
+        L.position.set(lx, ly, lz);
+        const blocked = mallMap && backroomsWallBlocks(lx, ly, lz, player.x, 1.25, player.z);
+        L.intensity = blocked ? 0 : 3.5;
+      } else {
+        L.intensity = 0;
+      }
     }
   }
 
@@ -1954,27 +2278,43 @@
     }
   }
 
+  function spawnOnEdge(side, i, n) {
+    // side: 's' зелёные / 'n' ловцы — противоположные края
+    const hx = mallMap && typeof window.__brHalfX === 'number' ? window.__brHalfX - 6 : (arenaHalf || ARENA_START) - 8;
+    const hz = mallMap && typeof window.__brHalfZ === 'number' ? window.__brHalfZ - 6 : (arenaHalf || ARENA_START) - 8;
+    const t = n <= 1 ? 0.5 : i / (n - 1);
+    if (side === 's') {
+      return [(t - 0.5) * hx * 1.6, hz * (0.78 + Math.random() * 0.12)];
+    }
+    if (side === 'n') {
+      return [(t - 0.5) * hx * 1.6, -hz * (0.78 + Math.random() * 0.12)];
+    }
+    if (side === 'w') {
+      return [-hx * (0.78 + Math.random() * 0.12), (t - 0.5) * hz * 1.6];
+    }
+    return [hx * (0.78 + Math.random() * 0.12), (t - 0.5) * hz * 1.6];
+  }
+
   function spawnEntities() {
     entities = [];
 
-    // Все выживальщики стартуют кучкой в центре (небольшая площадь)
+    // Зелёные — южный край (на обычной карте тоже кучкой у «своего» края)
     for (let i = 0; i < 19; i++) {
-      const angle = Math.random() * Math.PI * 2;
-      const dist = Math.random() * 5.5;
+      const p = spawnOnEdge('s', i, 19);
       const e = {
         mesh: createStickman(false),
         isCatcher: false,
         superLeft: 1,
         superBoost: 0,
-        x: Math.cos(angle) * dist,
-        z: Math.sin(angle) * dist,
-        yaw: Math.random() * Math.PI * 2,
+        x: p[0] + (Math.random() - 0.5) * 3,
+        z: p[1] + (Math.random() - 0.5) * 3,
+        yaw: Math.PI, // смотрят на север — к ловцам
         stamina: 1,
         sprintCd: 0,
         sprinting: false,
         alive: true,
         stateTimer: 0,
-        targetYaw: 0
+        targetYaw: Math.PI
       };
       e.mesh.position.set(e.x, groundY(e.x, e.z), e.z);
       scene.add(e.mesh);
@@ -2010,17 +2350,10 @@
       botPool[gi + i].strat = 'loner';
     }
 
-    // +30 союзников с экспериментальными стратегиями
+    // +30 союзников — тоже у южного края / чуть глубже
     const STRATS = ['decoy', 'ambush', 'zigzag', 'edge', 'purple', 'split', 'loner'];
     for (let i = 0; i < 30; i++) {
-      let bx0 = 0, bz0 = 0;
-      for (let t = 0; t < 12; t++) {
-        const a = Math.random() * Math.PI;
-        const r = 8 + Math.random() * 80;
-        bx0 = Math.cos(a) * r;
-        bz0 = Math.sin(a) * r;
-        if (!inWater(bx0, bz0, 3)) break;
-      }
+      const p = spawnOnEdge('s', i, 30);
       const e = {
         mesh: createStickman(false),
         isCatcher: false,
@@ -2028,15 +2361,15 @@
         superBoost: 0,
         strat: STRATS[i % STRATS.length],
         loner: STRATS[i % STRATS.length] === 'loner',
-        x: bx0,
-        z: bz0,
-        yaw: Math.random() * Math.PI * 2,
+        x: p[0] + (Math.random() - 0.5) * 10,
+        z: p[1] - Math.random() * 18,
+        yaw: Math.PI,
         stamina: 1,
         sprintCd: 0,
         sprinting: false,
         alive: true,
         stateTimer: 0,
-        targetYaw: 0
+        targetYaw: Math.PI
       };
       e.mesh.position.set(e.x, groundY(e.x, e.z), e.z);
       scene.add(e.mesh);
@@ -2044,17 +2377,18 @@
       entities.push(e);
     }
 
-    // Ловцы / зомби стартуют сзади по дуге
+    // Ловцы / зомби — противоположный (северный) край
     const CATCHER_N = zombieMode ? 5 : 25;
     for (let i = 0; i < CATCHER_N; i++) {
+      const p = spawnOnEdge('n', i, CATCHER_N);
       const e = {
         mesh: createStickman(zombieMode ? 'zombie' : true),
         isCatcher: true,
         isZombie: !!zombieMode,
         sector: i * Math.PI * 2 / CATCHER_N,
         huntKey: null,
-        x: Math.cos(-Math.PI + (i + 0.5) * Math.PI / CATCHER_N) * (55 + (i % 4) * 9),
-        z: Math.sin(-Math.PI + (i + 0.5) * Math.PI / CATCHER_N) * (55 + (i % 4) * 9),
+        x: p[0] + (Math.random() - 0.5) * 4,
+        z: p[1] + (Math.random() - 0.5) * 4,
         yaw: 0,
         stamina: 1,
         sprintCd: 0,
@@ -2130,14 +2464,17 @@
       }
     }
 
-    // Игрок: центр (выживальщик) или сзади с ловцами
+    // Игрок: с зелёными на юге, с ловцами на севере
     if (playAsCatcher) {
-      player.x = 0;
-      player.z = -38;
+      const p = spawnOnEdge('n', 0, 1);
+      player.x = p[0];
+      player.z = p[1];
       player.yaw = 0;
     } else {
-      player.x = 0;
-      player.z = 0;
+      const p = spawnOnEdge('s', 9, 19);
+      player.x = p[0];
+      player.z = p[1];
+      player.yaw = Math.PI;
     }
   }
 
@@ -2751,6 +3088,7 @@
       let fogTarget = cheats.night ? 0.01 : (flashlightOn ? 0.02 : 0.1);
       if (playAsPurple && !cheats.night) fogTarget = flashlightOn ? 0.055 : 0.14;
       if (playAsZombie && !cheats.night) fogTarget = flashlightOn ? 0.02 : 0.1;
+      if (mallMap && !cheats.night) fogTarget = flashlightOn ? 0.055 : 0.16;
       if (pocoFlashMode && flashlightOn && !cheats.night) fogTarget = Math.min(fogTarget, 0.009);
 
       // В light+ туман рассеивается рядом с союзниками, у которых включён фонарь.
@@ -2767,8 +3105,9 @@
       }
       scene.fog.density += (fogTarget - scene.fog.density) * Math.min(1, dt * 5);
       if (ambientRef) {
-        ambientRef.intensity += ((cheats.night ? 0.9 : 0.035) - ambientRef.intensity) * Math.min(1, dt * 5);
-        ambientRef.color.setHex(cheats.night ? 0x4a7a5a : 0x080810);
+        const ambT = cheats.night ? 0.9 : (mallMap ? 0.018 : 0.035);
+        ambientRef.intensity += (ambT - ambientRef.intensity) * Math.min(1, dt * 5);
+        ambientRef.color.setHex(cheats.night ? 0x4a7a5a : (mallMap ? 0x1a1810 : 0x080810));
       }
     }
 
@@ -2784,15 +3123,28 @@
   }
 
   let _aiTick = 0;
+  const _huntCounts = new Map();
   function updateEntities(dt) {
     const px = player.x, pz = player.z;
     const catchersActive = zombieMode || headstartLeft <= 0; // зомби охотятся сразу, без 40-секундной форы
     const purplesActive = (ROUND_TIME - timeLeft) >= PURPLE_ACTIVATE;
     _aiTick++;
+    // снимок «сколько ловцов уже охотится на каждую цель» — раньше считали циклом по всем сущностям на каждую цель
+    _huntCounts.clear();
+    for (let q = 0; q < entities.length; q++) {
+      const o2 = entities[q];
+      if (o2.isCatcher && o2.alive && o2.huntKey) _huntCounts.set(o2.huntKey, (_huntCounts.get(o2.huntKey) || 0) + 1);
+    }
 
     for (let i = 0; i < entities.length; i++) {
       const e = entities[i];
       if (!e.alive) continue;
+      if (mallMap) {
+        if (e.brBlinkCharges == null) e.brBlinkCharges = 3;
+        if (e.brBlinkCd == null) e.brBlinkCd = 1 + Math.random() * 5;
+        e.brBlinkCd = Math.max(0, e.brBlinkCd - dt);
+        if (e.brBlinkFlash > 0) e.brBlinkFlash = Math.max(0, e.brBlinkFlash - dt);
+      }
 
       // дальние боты: полный ИИ реже; фаза у каждого своя — без пика раз в 3 кадра
       const distP = Math.hypot(e.x - px, e.z - pz);
@@ -2848,7 +3200,7 @@
       }
 
       // супер-ускорение союзников
-      if (!e.isCatcher && !e.isPurple && e.superBoost > 0) {
+      if (!mallMap && !e.isCatcher && !e.isPurple && e.superBoost > 0) {
         e.superBoost -= dt;
         speed *= SUPER_MULT;
       }
@@ -2881,6 +3233,7 @@
           if (d < visionRange * 0.7 && d < preyD) { preyD = d; prey = { x: o.x, z: o.z, ref: o }; }
         }
         if (prey) {
+          if (mallMap && e.brBlinkCd <= 0 && preyD > 5 && preyD < 28) backroomsBlink(e, prey.x - e.x, prey.z - e.z);
           // преследуем пока цель у края; если ушла вглубь — бросаем
           if (!isNearEdge(prey.x, prey.z)) {
             prey = null;
@@ -2913,7 +3266,8 @@
           else if (e.patrolSide === 1) { tx = h; tz = -h + t * 2 * h; }
           else if (e.patrolSide === 2) { tx = h - t * 2 * h; tz = h; }
           else { tx = -h; tz = h - t * 2 * h; }
-          const dx = tx - e.x, dz = tz - e.z;
+          let dx = tx - e.x, dz = tz - e.z;
+          if (mallMap) { const rv = backroomsRouteVector(e, tx, tz); dx = rv[0]; dz = rv[1]; }
           const dl = Math.hypot(dx, dz) || 1;
           e.yaw = Math.atan2(dx, dz);
           e.x += (dx / dl) * speed * 0.85 * dt;
@@ -2980,15 +3334,12 @@
         let bestScore = 999;
         // штраф за цель, на которую уже давят другие ловцы — чтобы не бегали толпой
         const crowd = (key) => {
-          let c = 0;
-          for (let q = 0; q < entities.length; q++) {
-            const o2 = entities[q];
-            if (o2 !== e && o2.isCatcher && o2.huntKey === key) c++;
-          }
+          let c = _huntCounts.get(key) || 0;
+          if (e.huntKey === key) c--;
           return c >= 2 ? 12 * (c - 1) : 0;
         };
         let nearestDist = 999;
-        if (player.alive && !isHidden && !playAsCatcher && !playAsPurple && (!playAsZombie || !e.isZombie)) {
+        if (player.alive && !isHidden && !playAsCatcher && !playAsPurple && (!playAsZombie || !e.isZombie) && (!mallMap || backroomsHasSight(e.x, e.z, px, pz))) {
           const d = Math.hypot(e.x - px, e.z - pz);
           const sc = d + crowd('P');
           if (d < visionRange && sc < bestScore) { bestScore = sc; nearestDist = d; nearest = { x: px, z: pz, p: true, key: 'P' }; }
@@ -2996,6 +3347,7 @@
         for (let j = 0; j < entities.length; j++) {
           const o = entities[j];
           if (o === e || o.isCatcher || o.isPurple || !o.alive || o.aiState === 'hide') continue;
+          if (mallMap && !backroomsHasSight(e.x, e.z, o.x, o.z)) continue;
           const d = Math.hypot(e.x - o.x, e.z - o.z);
           const sc = d + crowd(o);
           if (d < visionRange && sc < bestScore) { bestScore = sc; nearestDist = d; nearest = { x: o.x, z: o.z, ref: o, key: o }; }
@@ -3041,8 +3393,9 @@
 
         if (e.searchTimer > 0 && (!nearest || nearestDist > 6)) {
           e.searchTimer -= dt;
-          const sx = e.searchX - e.x;
-          const sz = e.searchZ - e.z;
+          let sx = e.searchX - e.x;
+          let sz = e.searchZ - e.z;
+          if (mallMap) { const rv = backroomsRouteVector(e, e.searchX, e.searchZ); sx = rv[0]; sz = rv[1]; }
           const sd = Math.hypot(sx, sz);
           if (sd > 1) {
             e.yaw = Math.atan2(sx, sz);
@@ -3052,9 +3405,14 @@
             e.searchTimer = 0;
           }
         } else if (nearest) {
-          const dirX = nearest.x - e.x;
-          const dirZ = nearest.z - e.z;
-          const dist = Math.hypot(dirX, dirZ) || 1;
+          let dirX = nearest.x - e.x;
+          let dirZ = nearest.z - e.z;
+          let dist = Math.hypot(dirX, dirZ) || 1;
+          if (mallMap) {
+            if (e.brBlinkCd <= 0 && nearestDist > 5 && nearestDist < 30) backroomsBlink(e, dirX, dirZ);
+            const route = backroomsRouteVector(e, nearest.x, nearest.z);
+            dirX = route[0]; dirZ = route[1]; dist = Math.hypot(dirX, dirZ) || 1;
+          }
           e.yaw = Math.atan2(dirX, dirZ);
           if (!e.isZombie && nearestDist < CATCHER_SPRINT_RANGE && e.stamina > 0 && e.sprintCd <= 0) {
             speed *= SPRINT_MULT;
@@ -3083,8 +3441,9 @@
             e.targetZ = tz2;
             e.stateTimer = 3 + Math.random() * 4;
           }
-          const wx = (e.targetX || 0) - e.x;
-          const wz = (e.targetZ || 0) - e.z;
+          let wx = (e.targetX || 0) - e.x;
+          let wz = (e.targetZ || 0) - e.z;
+          if (mallMap) { const rv = backroomsRouteVector(e, e.targetX || 0, e.targetZ || 0); wx = rv[0]; wz = rv[1]; }
           const wd = Math.hypot(wx, wz) || 1;
           if (wd < 2) e.stateTimer = 0;
           e.yaw = Math.atan2(wx, wz);
@@ -3124,6 +3483,10 @@
           const d = Math.hypot(e.x - px, e.z - pz);
           if (d < td2 && d < purpleSee) { td2 = d; tgt = { x: px, z: pz }; }
         }
+        if (mallMap && e.brBlinkCd <= 0) {
+          if (tgt && td2 > 5 && td2 < 28) backroomsBlink(e, tgt.x - e.x, tgt.z - e.z);
+          else if (!tgt && nearFear < 24) backroomsBlink(e, rx, rz);
+        }
         if (tgt) {
           dx = (tgt.x - e.x) / td2;
           dz = (tgt.z - e.z) / td2;
@@ -3161,6 +3524,7 @@
         for (let j = 0; j < entities.length; j++) {
           const o = entities[j];
           if (!o.isCatcher || !o.alive || !catchersActive) continue; // во время форы ловцов для ботов нет
+          if (mallMap && !backroomsHasSight(e.x, e.z, o.x, o.z)) continue;
           const d = Math.hypot(e.x - o.x, e.z - o.z);
           if (d < nearestDist) { nearestDist = d; nearestCatcher = o; }
           catcherList.push(o);
@@ -3184,7 +3548,7 @@
           if (d < 10) hunted = true;
         }
         // Игрок-зомби — такая же опасность для выживших, как и зомби-боты.
-        if (playAsZombie && player.alive) {
+        if (playAsZombie && player.alive && (!mallMap || backroomsHasSight(e.x, e.z, player.x, player.z))) {
           const d = Math.hypot(e.x - player.x, e.z - player.z);
           if (d < nearestDist) { nearestDist = d; nearestCatcher = { x: player.x, z: player.z }; }
           if (d < 42) {
@@ -3196,6 +3560,11 @@
           if (d < 12) hunted = true;
         }
 
+        // На Бэкрумс у каждого NPC есть три фазовых рывка сквозь перегородки.
+        // Выжившие используют их, чтобы оторваться от ближайшего преследователя.
+        if (mallMap && nearestCatcher && nearestDist < 24 && e.brBlinkCd <= 0) {
+          backroomsBlink(e, e.x - nearestCatcher.x, e.z - nearestCatcher.z);
+        }
         // состояние: hide / flee / wander
         if (!e.aiState) e.aiState = 'wander';
         if (!e.hideTimer) e.hideTimer = 0;
@@ -3211,9 +3580,14 @@
             let bestBush = null, bestScore = -999;
             for (let b = 0; b < hideSpots.length; b++) {
               const bush = hideSpots[b];
-              if (spotOccupancy(bush, e) >= bush.cap) continue; // место занято
+              // дешёвые проверки первыми: далёкие кусты отсекаем сразу
+              // (раньше для КАЖДОГО куста на карте считали занятость по всем сущностям и расстояние до всех ловцов)
+              const bdx = e.x - bush.x, bdz = e.z - bush.z;
+              if (bdx > 45 || bdx < -45 || bdz > 45 || bdz < -45) continue;
               if (Math.abs(bush.x) > arenaHalf - 2 || Math.abs(bush.z) > arenaHalf - 2) continue; // за забором
-              const dBush = Math.hypot(e.x - bush.x, e.z - bush.z);
+              const dBush = Math.hypot(bdx, bdz);
+              if (dBush >= 45) continue;
+              if (spotOccupancy(bush, e) >= bush.cap) continue; // место занято
               let dCatch = 999;
               for (let c = 0; c < catcherList.length; c++) {
                 dCatch = Math.min(dCatch, Math.hypot(catcherList[c].x - bush.x, catcherList[c].z - bush.z));
@@ -3836,8 +4210,10 @@
   function randomArenaPos() {
     const lim = arenaHalf - 4;
     for (let t = 0; t < 60; t++) {
-      const x = mallMap ? (Math.random() * 2 - 1) * 76 : (Math.random() * 2 - 1) * lim;
-      const z = mallMap ? (Math.random() * 2 - 1) * 60 : (Math.random() * 2 - 1) * lim;
+      const hx = (typeof window.__brHalfX === 'number') ? window.__brHalfX - 4 : 140;
+      const hz = (typeof window.__brHalfZ === 'number') ? window.__brHalfZ - 4 : 110;
+      const x = mallMap ? (Math.random() * 2 - 1) * hx : (Math.random() * 2 - 1) * lim;
+      const z = mallMap ? (Math.random() * 2 - 1) * hz : (Math.random() * 2 - 1) * lim;
       if (inWater(x, z, 2)) continue;
       let blocked = false;
       for (let i = 0; i < obstacles.length; i++) {
@@ -3928,10 +4304,16 @@
     nearBush = false;
     nearSpot = null;
     hiddenSpot = null;
-    arenaHalf = ARENA_START;
-    createFence(ARENA_START);
-    updateZoneWalls(ARENA_START);
-    lastFenceRebuild = ARENA_START;
+    if (mallMap) {
+      const hx = (typeof window.__brHalfX === 'number') ? window.__brHalfX : 150;
+      const hz = (typeof window.__brHalfZ === 'number') ? window.__brHalfZ : 120;
+      arenaHalf = Math.max(hx, hz);
+    } else {
+      arenaHalf = ARENA_START;
+    }
+    createFence(arenaHalf);
+    updateZoneWalls(arenaHalf);
+    lastFenceRebuild = arenaHalf;
     const hb = document.getElementById('hideBtn');
     if (hb) { hb.style.display = 'none'; hb.classList.remove('active'); }
     flashLight.intensity = 0;
@@ -4029,6 +4411,40 @@
     expMapChoice.addEventListener('change', () => { if (expMapChoice.checked) mallMapChoice.checked = false; });
     mallMapChoice.addEventListener('change', () => { if (mallMapChoice.checked) expMapChoice.checked = false; });
   }
+  // ===== Полный экран =====
+  (function setupFullscreen() {
+    const btn = document.getElementById('fsBtn');
+    const hint = document.getElementById('fsHint');
+    if (!btn) return;
+    const root = document.documentElement;
+    const reqFs = root.requestFullscreen || root.webkitRequestFullscreen || root.msRequestFullscreen;
+    const isFs = function() { return !!(document.fullscreenElement || document.webkitFullscreenElement); };
+    const say = function(t) { if (hint) hint.textContent = t; };
+    const label = function() { btn.textContent = isFs() ? '⛶ Выйти из полного экрана' : '⛶ Полный экран'; };
+    const HELP = 'Полный экран тут не разрешён (так бывает на iPhone и внутри приложений). Выход: открой игру в Safari или Chrome, либо «Поделиться → На экран Домой» — запустится без рамок.';
+    label();
+    if (!reqFs) say('Этот браузер не умеет полный экран для страниц. ' + HELP);
+    btn.addEventListener('click', async function() {
+      try {
+        if (isFs()) {
+          const ex = document.exitFullscreen || document.webkitExitFullscreen;
+          if (ex) await ex.call(document);
+        } else {
+          if (!reqFs) throw new Error('no-fullscreen');
+          const r = reqFs.call(root, { navigationUI: 'hide' });
+          if (r && r.then) await r;
+          // на Android/Chrome после входа в полный экран можно зафиксировать горизонтальную ориентацию
+          try { if (screen.orientation && screen.orientation.lock) await screen.orientation.lock('landscape'); } catch (e2) {}
+        }
+        say('');
+      } catch (err) {
+        say(HELP);
+      }
+      label();
+    });
+    ['fullscreenchange', 'webkitfullscreenchange'].forEach(function(ev) { document.addEventListener(ev, label); });
+  })();
+
   const roleChoices = ['catcherToggle', 'purpleToggle', 'zombieToggle'].map(id => document.getElementById(id)).filter(Boolean);
   roleChoices.forEach(choice => choice.addEventListener('change', () => {
     if (choice.checked) roleChoices.forEach(other => { if (other !== choice) other.checked = false; });
