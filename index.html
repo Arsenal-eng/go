@@ -616,6 +616,10 @@
   let cameraFlashLight = null;
   let brCameraFlashCount = 75;
   let brCameraFlashTimer = 0;
+  let brCameraFlashCooldown = 0;
+  let brAudio = null;
+  let brNoiseGain = null;
+  let brDroneGain = null;
   let battery = FLASH_MAX;
   let timeLeft = ROUND_TIME;
   let headstartLeft = HEADSTART;
@@ -2096,7 +2100,7 @@
     e.flashOn = false;
     e.flashBat = FLASH_MAX * (0.85 + Math.random() * 0.15);
     e.brFlashCharges = 75;
-    e.brFlashCooldown = 1 + Math.random() * 4;
+    e.brFlashCooldown = Math.random() * 4.5;
     e.brFlashPulseLeft = 0;
     e.flashTimer = 0.5 + Math.random() * 2.5;
     e.visYaw = 0;
@@ -2205,6 +2209,62 @@
     }
   }
 
+  function startBackroomsAudio() {
+    if (!mallMap) return;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    try {
+      if (!brAudio) {
+        brAudio = new AC();
+        const noiseBuffer = brAudio.createBuffer(1, brAudio.sampleRate * 2, brAudio.sampleRate);
+        const data = noiseBuffer.getChannelData(0);
+        for (let i = 0; i < data.length; i++) data[i] = (Math.random() * 2 - 1) * 0.7;
+        const noise = brAudio.createBufferSource();
+        noise.buffer = noiseBuffer; noise.loop = true;
+        const filter = brAudio.createBiquadFilter();
+        filter.type = 'lowpass'; filter.frequency.value = 1800;
+        brNoiseGain = brAudio.createGain(); brNoiseGain.gain.value = 0.012;
+        noise.connect(filter); filter.connect(brNoiseGain); brNoiseGain.connect(brAudio.destination); noise.start();
+        const drone = brAudio.createOscillator(); drone.type = 'sine'; drone.frequency.value = 46;
+        brDroneGain = brAudio.createGain(); brDroneGain.gain.value = 0.018;
+        drone.connect(brDroneGain); brDroneGain.connect(brAudio.destination); drone.start();
+      }
+      if (brAudio.state === 'suspended') brAudio.resume();
+    } catch (err) { /* WebAudio необязателен */ }
+  }
+
+  function updateBackroomsAudio() {
+    if (!brAudio || !brNoiseGain || !brDroneGain) return;
+    let nearestRed = 999;
+    if (mallMap && gameActive && player.alive) {
+      for (let i = 0; i < entities.length; i++) {
+        const e = entities[i];
+        if (!e.alive || !e.isCatcher || e.isBorder) continue;
+        const d = Math.hypot(e.x - player.x, e.z - player.z);
+        if (d < nearestRed && backroomsHasSight(e.x, e.z, player.x, player.z)) nearestRed = d;
+      }
+    }
+    const threat = nearestRed >= 999 ? 0 : Math.max(0, 1 - nearestRed / 42);
+    const now = brAudio.currentTime;
+    brNoiseGain.gain.setTargetAtTime(mallMap && gameActive ? 0.012 + threat * threat * 0.22 : 0, now, 0.18);
+    brDroneGain.gain.setTargetAtTime(mallMap && gameActive ? 0.014 + threat * 0.035 : 0, now, 0.35);
+    if (brAudio.state === 'suspended' && mallMap && gameActive) brAudio.resume().catch(function(){});
+  }
+
+  function syncNearbyBotFlash() {
+    if (!mallMap || !player.alive) return;
+    for (let i = 0; i < entities.length; i++) {
+      const e = entities[i];
+      if (!e.alive || !e.flashOn || (e.brFlashPulseLeft || 0) <= 0) continue;
+      const d = Math.hypot(e.x - player.x, e.z - player.z);
+      if (d <= 30 && backroomsHasSight(e.x, e.z, player.x, player.z)) {
+        brCameraFlashTimer = Math.max(brCameraFlashTimer, 0.6);
+        if (cameraFlashLight) cameraFlashLight.intensity = 260;
+        break;
+      }
+    }
+  }
+
   function updateBotFlashAI(e, dt, hunting) {
     if (!e.alive || (!e.flashLight && !e.flashBeam)) return;
     if (mallMap) {
@@ -2216,7 +2276,7 @@
       if (e.brFlashCharges > 0 && e.brFlashCooldown <= 0 && e.aiState !== 'hide') {
         e.brFlashCharges--;
         e.brFlashPulseLeft = 0.16;
-        e.brFlashCooldown = 2.8 + Math.random() * 4.2;
+        e.brFlashCooldown = 4.5;
         setBotFlash(e, true);
       }
       return;
@@ -2436,7 +2496,7 @@
     }
 
     // Жёлтые пограничники (не в зомби-режиме)
-    const BORDER_N = zombieMode ? 0 : BORDER_MAX;
+    const BORDER_N = (zombieMode || mallMap) ? 0 : BORDER_MAX;
     for (let i = 0; i < BORDER_N; i++) {
       const side = i % 4; // 0 N, 1 E, 2 S, 3 W
       const t = (Math.floor(i / 4) + 0.35 + (i * 0.17) % 1) % 1;
@@ -2558,6 +2618,7 @@
     const flashBtn = document.getElementById('flashBtn');
     const cameraFlashBtn = document.getElementById('cameraFlashBtn');
 
+    document.addEventListener('pointerdown', startBackroomsAudio, { once: true });
     let joyId = null;
     zone.addEventListener('pointerdown', function(e) {
       e.preventDefault();
@@ -2649,8 +2710,9 @@
       }
     }
     function triggerBackroomsFlash() {
-      if (!mallMap || brCameraFlashCount <= 0 || brCameraFlashTimer > 0) return;
+      if (!mallMap || brCameraFlashCount <= 0 || brCameraFlashTimer > 0 || brCameraFlashCooldown > 0) return;
       brCameraFlashCount--;
+      brCameraFlashCooldown = 4.5;
       brCameraFlashTimer = 0.6;
       cameraFlashBtn.classList.add('flash-on');
       if (cameraFlashLight) {
@@ -2675,7 +2737,7 @@
     const superBtnEl = document.getElementById('superBtn');
     superBtnEl.addEventListener('pointerdown', function(e) {
       e.preventDefault();
-      useSuper();
+      if (!mallMap) useSuper();
     }, { passive: false });
 
     const hideBtnEl = document.getElementById('hideBtn');
@@ -2844,7 +2906,7 @@
 
   // Суперспособность: мгновенный телепорт вперёд и ускорение ×3
   function useSuper() {
-    if (!gameActive || !player.alive) return;
+    if (!gameActive || !player.alive || mallMap) return;
     // супер только у зелёного
     if (playAsCatcher || playAsPurple || playAsZombie) return;
     if (!cheats.superInf && (superCd > 0 || superUses >= SUPER_MAX)) return;
@@ -3429,6 +3491,8 @@
           if (d < visionRange && sc < bestScore) { bestScore = sc; nearestDist = d; nearest = { x: o.x, z: o.z, ref: o, key: o }; }
         }
         updateBotFlashAI(e, dt, !!nearest);
+        // Ловец запоминает последнюю замеченную позицию игрока/цели.
+        if (mallMap && nearest) { e.searchX = nearest.x; e.searchZ = nearest.z; e.searchTimer = 4.5; }
 
         // ловец теряет спрятавшегося игрока
         if (isHidden && player.alive && e.chasingPlayer) {
@@ -3622,6 +3686,16 @@
             threatCount += w;
           }
           if (d < 10) hunted = true;
+        }
+        // Выжившие помнят красного, скрывшегося за стеной, и не расслабляются сразу.
+        if (mallMap) {
+          if (nearestCatcher) {
+            e.brThreatX = nearestCatcher.x; e.brThreatZ = nearestCatcher.z; e.brThreatMemory = 3.2;
+          } else if ((e.brThreatMemory || 0) > 0) {
+            e.brThreatMemory = Math.max(0, e.brThreatMemory - dt);
+            nearestCatcher = { x: e.brThreatX, z: e.brThreatZ };
+            nearestDist = Math.hypot(e.x - e.brThreatX, e.z - e.brThreatZ) + 5;
+          }
         }
         // Игрок-зомби — такая же опасность для выживших, как и зомби-боты.
         if (playAsZombie && player.alive && (!mallMap || backroomsHasSight(e.x, e.z, player.x, player.z))) {
@@ -4177,8 +4251,8 @@
 
     const sb = document.getElementById('superBtn');
     if (sb) {
-      // супер только зелёному
-      if (playAsCatcher || playAsPurple || playAsZombie) {
+      // В Backrooms суперспособности отключены для всех.
+      if (mallMap || playAsCatcher || playAsPurple || playAsZombie) {
         sb.style.display = 'none';
       } else {
         sb.style.display = '';
@@ -4372,6 +4446,7 @@
     if (cameraFlashLight) cameraFlashLight.intensity = 0;
     brCameraFlashCount = 75;
     brCameraFlashTimer = 0;
+    brCameraFlashCooldown = 0;
     timeLeft = ROUND_TIME;
     headstartLeft = zombieMode ? 0 : HEADSTART;
     if (playAsPurple) applyPurpleMidgame();
@@ -4411,6 +4486,7 @@
     requestAnimationFrame(animate);
     if (!clock) return;
     const dt = Math.min(clock.getDelta(), 0.05);
+    if (mallMap) brCameraFlashCooldown = Math.max(0, brCameraFlashCooldown - dt);
 
     if (gameActive && player.alive && !cheatOpen) {
       if (headstartLeft > 0) {
@@ -4435,6 +4511,8 @@
         updateArenaShrink();
         updatePlayer(dt);
         updateEntities(dt);
+        syncNearbyBotFlash();
+        updateBackroomsAudio();
         updateFlashLightBudget();
         updateFireflies(dt);
       }
@@ -4556,6 +4634,7 @@
     battery = FLASH_MAX;
     brCameraFlashCount = 75;
     brCameraFlashTimer = 0;
+    brCameraFlashCooldown = 0;
     document.getElementById('startScreen').style.display = 'none';
     document.getElementById('ui').style.display = 'block';
     init();
