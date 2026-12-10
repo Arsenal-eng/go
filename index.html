@@ -1986,8 +1986,8 @@
       // и мешали проходу по настилу, особенно у входов на мост.
       const cosY = Math.cos(yaw), sinY = Math.sin(yaw);
       function addBridgeBox(lx, lz, halfX, halfZ) {
-        const wx = cx + lx * cosY - lz * sinY;
-        const wz = b + lx * sinY + lz * cosY;
+        const wx = cx + lx * cosY + lz * sinY;
+        const wz = b - lx * sinY + lz * cosY;
         obstacles.push({ type: 'obb', x: wx, z: wz, halfX: halfX, halfZ: halfZ, yaw: yaw });
       }
       // Боковые перила и торцы. Сам настил остаётся полностью проходимым.
@@ -2912,8 +2912,8 @@
         // Переводим позицию в локальные координаты повёрнутого хитбокса.
         const cos = Math.cos(o.yaw), sin = Math.sin(o.yaw);
         const dx = obj.x - o.x, dz = obj.z - o.z;
-        const lx = dx * cos + dz * sin;
-        const lz = -dx * sin + dz * cos;
+        const lx = dx * cos - dz * sin;
+        const lz = dx * sin + dz * cos;
         const qx = Math.max(-o.halfX, Math.min(o.halfX, lx));
         const qz = Math.max(-o.halfZ, Math.min(o.halfZ, lz));
         let px = lx - qx, pz = lz - qz;
@@ -2922,8 +2922,8 @@
           if (d2 > 0.0001) {
             const d = Math.sqrt(d2), push = (radius - d) / d;
             px *= push; pz *= push;
-            obj.x += px * cos - pz * sin;
-            obj.z += px * sin + pz * cos;
+            obj.x += px * cos + pz * sin;
+            obj.z += -px * sin + pz * cos;
           } else {
             const left = Math.abs(lx + o.halfX), right = Math.abs(o.halfX - lx);
             const top = Math.abs(lz + o.halfZ), bottom = Math.abs(o.halfZ - lz);
@@ -2933,8 +2933,8 @@
             else if (m === right) tx = o.halfX + radius;
             else if (m === top) tz = -o.halfZ - radius;
             else tz = o.halfZ + radius;
-            obj.x = o.x + tx * cos - tz * sin;
-            obj.z = o.z + tx * sin + tz * cos;
+            obj.x = o.x + tx * cos + tz * sin;
+            obj.z = o.z - tx * sin + tz * cos;
           }
         }
         return;
