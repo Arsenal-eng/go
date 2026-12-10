@@ -88,7 +88,7 @@
   #flashBtn { grid-column: 3; grid-row: 1; }
   #cameraFlashBtn { grid-column: 2; grid-row: 1; display:none; font-size:11px; }
   #cameraFlashBtn.flash-on { background:rgba(250,204,21,0.55); border-color:#facc15; }
-  #cameraFlashOverlay { position:absolute; inset:0; z-index:14; pointer-events:none; background:#fff; opacity:0; transition:opacity 0.08s linear; }
+  #cameraFlashOverlay { position:absolute; inset:0; z-index:14; pointer-events:none; background:#fff; opacity:0; transition:opacity 0.18s ease-out; }
   #sprintBtn { grid-column: 3; grid-row: 2; }
   #hideBtn { grid-column: 2; grid-row: 2; }
   #superBtn { grid-column: 1; grid-row: 2; font-size: 30px; line-height: 1; border-color: #22d3ee; background: rgba(34,211,238,0.22); color: #a5f3fc; }
@@ -442,7 +442,7 @@
     <div class="btn" id="hideBtn" style="display:none;background:rgba(163,230,53,0.3);border-color:#a3e635;color:#d9f99d">ЗПМ</div>
     <div class="btn" id="superBtn"><span id="superMain">↑</span><span id="superBadge">3</span></div>
     <div class="btn" id="flashBtn">ФОНАРЬ</div>
-    <div class="btn" id="cameraFlashBtn">ВСПЫШКА</div>
+    <div class="btn" id="cameraFlashBtn"><span id="cameraFlashLabel">ВСПЫШКА</span></div>
     <div class="btn" id="sprintBtn">СПРИНТ</div>
   </div>
   
@@ -620,6 +620,8 @@
   let brAudio = null;
   let brNoiseGain = null;
   let brDroneGain = null;
+  let flashSfxLastAt = -10;
+  let brAmbientStarted = false;
   let battery = FLASH_MAX;
   let timeLeft = ROUND_TIME;
   let headstartLeft = HEADSTART;
@@ -2165,12 +2167,13 @@
       if (e.flashBulb) e.flashBulb.visible = inFront && dist < 70 && (!mallMap || backroomsHasSight(e.x, e.z, player.x, player.z));
       if (showBeam && e.flashBeam) {
         const fade = mid ? 0.5 : 1;
-        e.flashBeam.material.opacity = (e.flashStrong ? 0.14 : 0.09) * fade;
+        const pulseFade = mallMap ? Math.max(0.18, Math.sin(Math.PI * Math.max(0.02, Math.min(0.98, (e.brFlashPulseLeft || 0) / Math.max(0.01, e.brFlashPulseDuration || 0.42))))) : 1;
+        e.flashBeam.material.opacity = (e.flashStrong ? 0.075 : 0.055) * fade * pulseFade;
         if (e.flashCore && e.flashCore.visible) {
-          e.flashCore.material.opacity = (e.flashStrong ? 0.26 : 0.16) * fade;
+          e.flashCore.material.opacity = (e.flashStrong ? 0.12 : 0.085) * fade * pulseFade;
         }
         if (e.flashHaze && e.flashHaze.visible) {
-          e.flashHaze.material.opacity = (e.flashStrong ? 0.07 : 0.04) * fade;
+          e.flashHaze.material.opacity = (e.flashStrong ? 0.045 : 0.028) * fade * pulseFade;
         }
       }
     } else {
@@ -2213,7 +2216,10 @@
           L.distance = 52;
           L.angle = 0.78;
           L.penumbra = 0.48;
-          L.intensity = 260;
+          const pulseDuration = Math.max(0.01, e.brFlashPulseDuration || 0.42);
+          const phase = Math.max(0, Math.min(1, (e.brFlashPulseLeft || 0) / pulseDuration));
+          const smoothPulse = Math.sin(Math.PI * phase) * 0.5 + Math.sin(Math.PI * phase * 0.5) * 0.5;
+          L.intensity = 175 * smoothPulse;
         } else {
           L.distance = 14;
           L.intensity = 3.5;
@@ -2225,7 +2231,6 @@
   }
 
   function startBackroomsAudio() {
-    if (!mallMap) return;
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
     try {
@@ -2238,32 +2243,78 @@
         noise.buffer = noiseBuffer; noise.loop = true;
         const filter = brAudio.createBiquadFilter();
         filter.type = 'lowpass'; filter.frequency.value = 1800;
-        brNoiseGain = brAudio.createGain(); brNoiseGain.gain.value = 0.012;
+        brNoiseGain = brAudio.createGain(); brNoiseGain.gain.value = 0;
         noise.connect(filter); filter.connect(brNoiseGain); brNoiseGain.connect(brAudio.destination); noise.start();
         const drone = brAudio.createOscillator(); drone.type = 'sine'; drone.frequency.value = 46;
-        brDroneGain = brAudio.createGain(); brDroneGain.gain.value = 0.018;
+        brDroneGain = brAudio.createGain(); brDroneGain.gain.value = 0;
         drone.connect(brDroneGain); brDroneGain.connect(brAudio.destination); drone.start();
       }
       if (brAudio.state === 'suspended') brAudio.resume();
+      brAmbientStarted = true;
     } catch (err) { /* WebAudio необязателен */ }
+  }
+
+  function isAudioThreat(e) {
+    if (!e || !e.alive || e.isBorder) return false;
+    if (playAsCatcher) return !e.isCatcher && !e.isPurple;
+    if (playAsPurple) return e.isCatcher;
+    if (playAsZombie) return !e.isZombie && !e.isCatcher && !e.isPurple;
+    if (zombieMode) return e.isZombie;
+    return !!(e.isCatcher || e.isPurple || e.isZombie);
   }
 
   function updateBackroomsAudio() {
     if (!brAudio || !brNoiseGain || !brDroneGain) return;
-    let nearestRed = 999;
-    if (mallMap && gameActive && player.alive) {
+    let nearestThreat = 999;
+    if (gameActive && player.alive) {
       for (let i = 0; i < entities.length; i++) {
         const e = entities[i];
-        if (!e.alive || !e.isCatcher || e.isBorder) continue;
+        if (!isAudioThreat(e)) continue;
         const d = Math.hypot(e.x - player.x, e.z - player.z);
-        if (d < nearestRed && backroomsHasSight(e.x, e.z, player.x, player.z)) nearestRed = d;
+        const hasSight = mallMap ? backroomsHasSight(e.x, e.z, player.x, player.z) : true;
+        if (d < nearestThreat && hasSight) nearestThreat = d;
       }
     }
-    const threat = nearestRed >= 999 ? 0 : Math.max(0, 1 - nearestRed / 42);
+    const threat = nearestThreat >= 999 ? 0 : Math.max(0, 1 - nearestThreat / 48);
+    const active = gameActive && player.alive;
     const now = brAudio.currentTime;
-    brNoiseGain.gain.setTargetAtTime(mallMap && gameActive ? 0.012 + threat * threat * 0.22 : 0, now, 0.18);
-    brDroneGain.gain.setTargetAtTime(mallMap && gameActive ? 0.014 + threat * 0.035 : 0, now, 0.35);
-    if (brAudio.state === 'suspended' && mallMap && gameActive) brAudio.resume().catch(function(){});
+    // Фоновый шум есть на всех картах; близкий противник плавно поднимает его громкость.
+    const noiseLevel = active ? 0.006 + threat * threat * 0.105 : 0;
+    const droneLevel = active ? 0.006 + threat * 0.018 : 0;
+    brNoiseGain.gain.setTargetAtTime(noiseLevel, now, 0.55);
+    brDroneGain.gain.setTargetAtTime(droneLevel, now, 0.7);
+    if (brAudio.state === 'suspended' && active) brAudio.resume().catch(function(){});
+  }
+
+  function playBackroomsFlashSfx(strength) {
+    if (!mallMap || !brAudio || !brAmbientStarted) return;
+    const now = brAudio.currentTime;
+    // Сводим почти одновременные вспышки толпы к одному мягкому звуковому импульсу.
+    if (now - flashSfxLastAt < 0.11) return;
+    flashSfxLastAt = now;
+    try {
+      const duration = 0.24;
+      const length = Math.floor(brAudio.sampleRate * duration);
+      const buffer = brAudio.createBuffer(1, length, brAudio.sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let i = 0; i < length; i++) {
+        const t = i / length;
+        const envelope = Math.pow(Math.sin(Math.PI * t), 2) * (1 - t * 0.35);
+        data[i] = (Math.random() * 2 - 1) * envelope;
+      }
+      const src = brAudio.createBufferSource();
+      src.buffer = buffer;
+      const filter = brAudio.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(2200, now);
+      filter.frequency.exponentialRampToValueAtTime(650, now + duration);
+      const gain = brAudio.createGain();
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(0.055 * (strength || 1), now + 0.035);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+      src.connect(filter); filter.connect(gain); gain.connect(brAudio.destination);
+      src.start(now); src.stop(now + duration);
+    } catch (err) { /* SFX необязателен */ }
   }
 
   function updateBotFlashAI(e, dt, hunting) {
@@ -2276,9 +2327,11 @@
       }
       if (e.brFlashCharges > 0 && e.brFlashCooldown <= 0 && e.aiState !== 'hide') {
         e.brFlashCharges--;
-        e.brFlashPulseLeft = 0.16;
+        e.brFlashPulseDuration = 0.42;
+        e.brFlashPulseLeft = e.brFlashPulseDuration;
         e.brFlashCooldown = 4.5;
         setBotFlash(e, true);
+        playBackroomsFlashSfx(0.72);
       }
       return;
     }
@@ -2714,7 +2767,8 @@
       if (!mallMap || brCameraFlashCount <= 0 || brCameraFlashTimer > 0 || brCameraFlashCooldown > 0) return;
       brCameraFlashCount--;
       brCameraFlashCooldown = 4.5;
-      brCameraFlashTimer = 0.6;
+      brCameraFlashTimer = 0.72;
+      playBackroomsFlashSfx(1);
       cameraFlashBtn.classList.add('flash-on');
       if (cameraFlashLight) {
         cameraFlashLight.position.set(0, 0, 0);
@@ -3213,8 +3267,10 @@
     if (brCameraFlashTimer > 0) {
       brCameraFlashTimer = Math.max(0, brCameraFlashTimer - dt);
       const overlay = document.getElementById('cameraFlashOverlay');
-      if (overlay) overlay.style.opacity = String(Math.min(0.22, brCameraFlashTimer / 0.6 * 0.22));
-      if (cameraFlashLight) cameraFlashLight.intensity = 260 * Math.min(1, brCameraFlashTimer / 0.12);
+      const flashProgress = Math.max(0, Math.min(1, brCameraFlashTimer / 0.72));
+      const softEnvelope = Math.sin(Math.PI * (1 - flashProgress) * 0.5);
+      if (overlay) overlay.style.opacity = String(0.11 * softEnvelope);
+      if (cameraFlashLight) cameraFlashLight.intensity = 210 * softEnvelope;
       if (brCameraFlashTimer <= 0) {
         if (cameraFlashLight) cameraFlashLight.intensity = 0;
         if (overlay) overlay.style.opacity = '0';
@@ -4488,6 +4544,8 @@
     if (!clock) return;
     const dt = Math.min(clock.getDelta(), 0.05);
     if (mallMap) brCameraFlashCooldown = Math.max(0, brCameraFlashCooldown - dt);
+    const flashLabel = document.getElementById('cameraFlashLabel');
+    if (flashLabel) flashLabel.textContent = mallMap && brCameraFlashCooldown > 0 ? brCameraFlashCooldown.toFixed(1).replace('.', ',') : 'ВСПЫШКА';
 
     if (gameActive && player.alive && !cheatOpen) {
       if (headstartLeft > 0) {
@@ -4638,7 +4696,7 @@
     document.getElementById('startScreen').style.display = 'none';
     document.getElementById('ui').style.display = 'block';
     init();
-    if (mallMap) startBackroomsAudio();
+    startBackroomsAudio();
     flashlightOn = false;
     battery = FLASH_MAX;
     if (flashLight) {
