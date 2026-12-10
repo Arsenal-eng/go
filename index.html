@@ -420,7 +420,7 @@
     <div class="hud-block" style="min-width:110px">
       <div class="label">СТАМИНА</div>
       <div id="staminaBar"><div id="staminaFill"></div></div>
-      <div class="label" style="margin-top:6px">ФОНАРИК</div>
+      <div class="label" id="batteryLabel" style="margin-top:6px">ФОНАРИК</div>
       <div id="batteryBar"><div id="batteryFill"></div></div>
     </div>
   </div>
@@ -442,7 +442,7 @@
     <div class="btn" id="hideBtn" style="display:none;background:rgba(163,230,53,0.3);border-color:#a3e635;color:#d9f99d">ЗПМ</div>
     <div class="btn" id="superBtn"><span id="superMain">↑</span><span id="superBadge">3</span></div>
     <div class="btn" id="flashBtn">ФОНАРЬ</div>
-    <div class="btn" id="cameraFlashBtn">ВСПЫШКА<br><span id="cameraFlashCount">20</span></div>
+    <div class="btn" id="cameraFlashBtn">ВСПЫШКА</div>
     <div class="btn" id="sprintBtn">СПРИНТ</div>
   </div>
   
@@ -614,7 +614,7 @@
   let player = { x: 0, z: 0, yaw: 0, pitch: 0, stamina: 1, sprintCd: 0, sprinting: false, alive: true };
   let flashlightOn = false;
   let cameraFlashLight = null;
-  let brCameraFlashCount = 20;
+  let brCameraFlashCount = 75;
   let brCameraFlashTimer = 0;
   let battery = FLASH_MAX;
   let timeLeft = ROUND_TIME;
@@ -2095,7 +2095,7 @@
     e.flashLight = null;
     e.flashOn = false;
     e.flashBat = FLASH_MAX * (0.85 + Math.random() * 0.15);
-    e.brFlashCharges = 30;
+    e.brFlashCharges = 75;
     e.brFlashCooldown = 1 + Math.random() * 4;
     e.brFlashPulseLeft = 0;
     e.flashTimer = 0.5 + Math.random() * 2.5;
@@ -2215,7 +2215,7 @@
       }
       if (e.brFlashCharges > 0 && e.brFlashCooldown <= 0 && e.aiState !== 'hide') {
         e.brFlashCharges--;
-        e.brFlashPulseLeft = 0.2;
+        e.brFlashPulseLeft = 0.16;
         e.brFlashCooldown = 2.8 + Math.random() * 4.2;
         setBotFlash(e, true);
       }
@@ -2634,6 +2634,7 @@
     });
 
     function toggleFlashlight() {
+      if (mallMap) return;
       if (battery <= 0.05) {
         flashlightOn = false;
         if (flashLight) flashLight.intensity = 0;
@@ -2650,9 +2651,7 @@
     function triggerBackroomsFlash() {
       if (!mallMap || brCameraFlashCount <= 0 || brCameraFlashTimer > 0) return;
       brCameraFlashCount--;
-      brCameraFlashTimer = 0.75;
-      const counter = document.getElementById('cameraFlashCount');
-      if (counter) counter.textContent = String(brCameraFlashCount);
+      brCameraFlashTimer = 0.6;
       cameraFlashBtn.classList.add('flash-on');
       if (cameraFlashLight) {
         cameraFlashLight.position.set(0, 0, 0);
@@ -3138,8 +3137,10 @@
     if (mallMap) {
       const fb = document.getElementById('flashBtn');
       const cb = document.getElementById('cameraFlashBtn');
-      if (fb) fb.style.display = 'flex';
+      if (fb) fb.style.display = 'none';
       if (cb) cb.style.display = 'flex';
+      flashlightOn = false;
+      if (flashLight) flashLight.intensity = 0;
     } else {
       const fb = document.getElementById('flashBtn');
       const cb = document.getElementById('cameraFlashBtn');
@@ -3149,7 +3150,7 @@
     if (brCameraFlashTimer > 0) {
       brCameraFlashTimer = Math.max(0, brCameraFlashTimer - dt);
       const overlay = document.getElementById('cameraFlashOverlay');
-      if (overlay) overlay.style.opacity = String(Math.min(0.22, brCameraFlashTimer / 0.75 * 0.22));
+      if (overlay) overlay.style.opacity = String(Math.min(0.22, brCameraFlashTimer / 0.6 * 0.22));
       if (cameraFlashLight) cameraFlashLight.intensity = 260 * Math.min(1, brCameraFlashTimer / 0.12);
       if (brCameraFlashTimer <= 0) {
         if (cameraFlashLight) cameraFlashLight.intensity = 0;
@@ -4194,9 +4195,11 @@
     document.getElementById('staminaFill').style.width = stamPct + '%';
     document.getElementById('staminaFill').style.background = stamPct < 30 ? '#f87171' : '#4ade80';
 
-    const batPct = pocoFlashMode ? 100 : (battery / FLASH_MAX) * 100;
+    const batPct = mallMap ? (brCameraFlashCount / 75) * 100 : (pocoFlashMode ? 100 : (battery / FLASH_MAX) * 100);
+    const batteryLabel = document.getElementById('batteryLabel');
+    if (batteryLabel) batteryLabel.textContent = mallMap ? 'ФОТОАППАРАТ' : 'ФОНАРИК';
     document.getElementById('batteryFill').style.width = batPct + '%';
-    document.getElementById('batteryFill').style.background = batPct < 20 ? '#f87171' : '#60a5fa';
+    document.getElementById('batteryFill').style.background = batPct < 20 ? '#f87171' : (mallMap ? '#facc15' : '#60a5fa');
 
     const vig = document.getElementById('vignette');
     let closest = 999;
@@ -4369,8 +4372,6 @@
     if (cameraFlashLight) cameraFlashLight.intensity = 0;
     brCameraFlashCount = 20;
     brCameraFlashTimer = 0;
-    const cameraFlashCounter = document.getElementById('cameraFlashCount');
-    if (cameraFlashCounter) cameraFlashCounter.textContent = '20';
     timeLeft = ROUND_TIME;
     headstartLeft = zombieMode ? 0 : HEADSTART;
     if (playAsPurple) applyPurpleMidgame();
@@ -4555,8 +4556,6 @@
     battery = FLASH_MAX;
     brCameraFlashCount = 20;
     brCameraFlashTimer = 0;
-    const cameraFlashCounter = document.getElementById('cameraFlashCount');
-    if (cameraFlashCounter) cameraFlashCounter.textContent = '20';
     document.getElementById('startScreen').style.display = 'none';
     document.getElementById('ui').style.display = 'block';
     init();
