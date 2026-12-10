@@ -733,11 +733,14 @@
     camera.add(cameraFlashLight);
     camera.add(cameraFlashLight.target);
     scene.add(camera);
-    // пул из 3 «настоящих» светильников: переезжают к ближайшим ботам с фонарём
+    // Пул из 3 импульсных прожекторов. В Backrooms источник физически находится у бота,
+    // а не у камеры игрока; ограничение пула не даёт десяткам источников просадить FPS.
     botLightPool = [];
-    for (let bi = 0; bi < (zombieMode ? 0 : 3); bi++) { // в зомби-режиме «сильных» фонарей нет — пул не нужен
-      const bl = new THREE.PointLight(0xfff0d0, 0, 14, 1.5);
+    for (let bi = 0; bi < (zombieMode ? 0 : 3); bi++) {
+      const bl = new THREE.SpotLight(0xfff2d2, 0, 52, 0.78, 0.48, 1.15);
+      bl.castShadow = false;
       scene.add(bl);
+      scene.add(bl.target);
       botLightPool.push(bl);
     }
     flashlightOn = false;
@@ -2184,9 +2187,12 @@
     const best = [], bestD = [];
     for (let i = 0; i < entities.length; i++) {
       const e = entities[i];
-      if (!e.alive || !e.flashOn || !e.flashStrong || !e.mesh.visible) continue;
+      if (!e.alive || !e.flashOn || !e.mesh.visible) continue;
+      if (mallMap && (e.brFlashPulseLeft || 0) <= 0) continue;
+      if (!mallMap && !e.flashStrong) continue;
       const d = Math.hypot(e.x - player.x, e.z - player.z);
-      if (d > 28) continue;
+      if (d > (mallMap ? 58 : 28)) continue;
+      if (mallMap && !backroomsHasSight(e.x, e.z, player.x, player.z)) continue;
       let k = best.length;
       while (k > 0 && bestD[k - 1] > d) k--;
       if (k >= MAX_REAL) continue;
@@ -2197,12 +2203,21 @@
       const L = botLightPool[i], e = best[i];
       if (e) {
         const yaw = e.visYaw != null ? e.visYaw : (e.yaw || 0);
-        const lx = e.mesh.position.x - Math.sin(yaw) * 1.2;
-        const ly = e.mesh.position.y + 1.4;
-        const lz = e.mesh.position.z - Math.cos(yaw) * 1.2;
+        const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
+        const lx = e.mesh.position.x + fx * 0.22;
+        const ly = e.mesh.position.y + 1.42;
+        const lz = e.mesh.position.z + fz * 0.22;
         L.position.set(lx, ly, lz);
-        const blocked = mallMap && backroomsWallBlocks(lx, ly, lz, player.x, 1.25, player.z);
-        L.intensity = blocked ? 0 : 3.5;
+        L.target.position.set(lx + fx * 12, ly - 1.8, lz + fz * 12);
+        if (mallMap) {
+          L.distance = 52;
+          L.angle = 0.78;
+          L.penumbra = 0.48;
+          L.intensity = 260;
+        } else {
+          L.distance = 14;
+          L.intensity = 3.5;
+        }
       } else {
         L.intensity = 0;
       }
@@ -2249,20 +2264,6 @@
     brNoiseGain.gain.setTargetAtTime(mallMap && gameActive ? 0.012 + threat * threat * 0.22 : 0, now, 0.18);
     brDroneGain.gain.setTargetAtTime(mallMap && gameActive ? 0.014 + threat * 0.035 : 0, now, 0.35);
     if (brAudio.state === 'suspended' && mallMap && gameActive) brAudio.resume().catch(function(){});
-  }
-
-  function syncNearbyBotFlash() {
-    if (!mallMap || !player.alive) return;
-    for (let i = 0; i < entities.length; i++) {
-      const e = entities[i];
-      if (!e.alive || !e.flashOn || (e.brFlashPulseLeft || 0) <= 0) continue;
-      const d = Math.hypot(e.x - player.x, e.z - player.z);
-      if (d <= 30 && backroomsHasSight(e.x, e.z, player.x, player.z)) {
-        brCameraFlashTimer = Math.max(brCameraFlashTimer, 0.6);
-        if (cameraFlashLight) cameraFlashLight.intensity = 260;
-        break;
-      }
-    }
   }
 
   function updateBotFlashAI(e, dt, hunting) {
@@ -4511,7 +4512,6 @@
         updateArenaShrink();
         updatePlayer(dt);
         updateEntities(dt);
-        syncNearbyBotFlash();
         updateBackroomsAudio();
         updateFlashLightBudget();
         updateFireflies(dt);
