@@ -87,6 +87,9 @@
   .btn.active { background: rgba(74, 222, 128, 0.45); border-color: #4ade80; }
   #flashBtn { grid-column: 3; grid-row: 1; }
   #cameraFlashBtn { grid-column: 2; grid-row: 1; display:none; font-size:11px; }
+  #spectatorControls { display:none; grid-column:1 / 4; grid-row:1; grid-template-columns:repeat(3,64px); gap:10px; justify-content:end; }
+  #spectatorControls .btn { font-size:11px; background:rgba(30,41,59,0.82); }
+  #specNight.active { background:rgba(74,222,128,0.5); border-color:#4ade80; }
   #cameraFlashBtn.flash-on { background:rgba(250,204,21,0.55); border-color:#facc15; }
   #cameraFlashOverlay { position:absolute; inset:0; z-index:14; pointer-events:none; background:#fff; opacity:0; transition:opacity 0.18s ease-out; }
   #sprintBtn { grid-column: 3; grid-row: 2; }
@@ -442,6 +445,11 @@
     <div class="btn" id="superBtn"><span id="superMain">↑</span><span id="superBadge">3</span></div>
     <div class="btn" id="flashBtn">ФОНАРЬ</div>
     <div class="btn" id="cameraFlashBtn"><span id="cameraFlashLabel">ВСПЫШКА</span></div>
+    <div id="spectatorControls">
+      <div class="btn" id="specPrev">◀</div>
+      <div class="btn" id="specNext">▶</div>
+      <div class="btn" id="specNight">NIGHT VIS</div>
+    </div>
     <div class="btn" id="sprintBtn">СПРИНТ</div>
   </div>
   
@@ -2780,6 +2788,20 @@
       e.preventDefault(); e.stopPropagation(); triggerBackroomsFlash();
     }, { passive: false });
 
+    document.getElementById('specPrev').addEventListener('pointerdown', function(e) {
+      e.preventDefault(); e.stopPropagation(); if (cheats.spectator) cycleSpectatorTarget(-1);
+    }, { passive: false });
+    document.getElementById('specNext').addEventListener('pointerdown', function(e) {
+      e.preventDefault(); e.stopPropagation(); if (cheats.spectator) cycleSpectatorTarget(1);
+    }, { passive: false });
+    document.getElementById('specNight').addEventListener('pointerdown', function(e) {
+      e.preventDefault(); e.stopPropagation();
+      if (!cheats.spectator) return;
+      cheats.night = !cheats.night;
+      refreshCheatUI();
+      this.classList.toggle('active', cheats.night);
+    }, { passive: false });
+
     flashBtn.addEventListener('pointerdown', function(e) {
       e.preventDefault();
       e.stopPropagation();
@@ -2824,6 +2846,8 @@
       if (e.code === 'KeyF') {
         toggleFlashlight();
       }
+      if (cheats.spectator && e.code === 'ArrowLeft') cycleSpectatorTarget(-1);
+      if (cheats.spectator && e.code === 'ArrowRight') cycleSpectatorTarget(1);
       if (e.code === 'KeyC' || e.code === 'KeyH') {
         hidePressed = true;
         if (nearBush && nearSpot && hideCd <= 0 && hideTime > 0 && !playAsCatcher && !playAsPurple) {
@@ -4334,6 +4358,16 @@
       hideLabel.innerHTML = 'ПРЯЧУСЬ: <span id="hideVal">20</span>с';
     }
 
+    const spectatorOn = !!cheats.spectator;
+    const flashControl = document.getElementById('cameraFlashBtn');
+    const spectatorControls = document.getElementById('spectatorControls');
+    const flashBtnEl = document.getElementById('flashBtn');
+    if (flashControl) flashControl.style.display = spectatorOn ? 'none' : (mallMap ? 'flex' : 'none');
+    if (flashBtnEl) flashBtnEl.style.display = spectatorOn ? 'none' : '';
+    if (spectatorControls) spectatorControls.style.display = spectatorOn ? 'grid' : 'none';
+    const nightBtn = document.getElementById('specNight');
+    if (nightBtn) nightBtn.classList.toggle('active', !!cheats.night);
+
     const sb = document.getElementById('superBtn');
     if (sb) {
       // В Backrooms суперспособности отключены для всех.
@@ -4769,6 +4803,15 @@
       document.getElementById('purpleToggle').checked = false;
     }
   });
+
+  function cycleSpectatorTarget(direction) {
+    const alive = entities.filter(e => e.alive);
+    if (!alive.length) { spectatorTarget = null; return; }
+    let index = alive.indexOf(spectatorTarget);
+    if (index < 0) index = direction > 0 ? -1 : 0;
+    index = (index + direction + alive.length) % alive.length;
+    spectatorTarget = alive[index];
+  }
 
   function updateSpectatorView() {
     if (!cheats.spectator) { spectatorTarget = null; return; }
