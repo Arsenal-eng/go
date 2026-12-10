@@ -3268,7 +3268,7 @@
       brCameraFlashTimer = Math.max(0, brCameraFlashTimer - dt);
       const overlay = document.getElementById('cameraFlashOverlay');
       const flashProgress = Math.max(0, Math.min(1, brCameraFlashTimer / 0.72));
-      const softEnvelope = Math.sin(Math.PI * (1 - flashProgress) * 0.5);
+      const softEnvelope = Math.sin(Math.PI * (1 - flashProgress));
       if (overlay) overlay.style.opacity = String(0.11 * softEnvelope);
       if (cameraFlashLight) cameraFlashLight.intensity = 210 * softEnvelope;
       if (brCameraFlashTimer <= 0) {
@@ -4570,11 +4570,12 @@
         updateArenaShrink();
         updatePlayer(dt);
         updateEntities(dt);
-        updateBackroomsAudio();
         updateFlashLightBudget();
         updateFireflies(dt);
       }
     }
+    // Плавно гасим атмосферу и после завершения раунда.
+    updateBackroomsAudio();
     // RGB-стена: видна только рядом с границей (раз в 2 кадра — меньше CPU)
     if (zoneWalls && player && ((_aiTick & 1) === 0)) {
       zoneHue = (zoneHue + dt * 0.7) % 1;
