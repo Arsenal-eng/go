@@ -4363,7 +4363,7 @@
     const spectatorControls = document.getElementById('spectatorControls');
     const flashBtnEl = document.getElementById('flashBtn');
     if (flashControl) flashControl.style.display = spectatorOn ? 'none' : (mallMap ? 'flex' : 'none');
-    if (flashBtnEl) flashBtnEl.style.display = spectatorOn ? 'none' : '';
+    if (flashBtnEl) flashBtnEl.style.display = '';
     if (spectatorControls) spectatorControls.style.display = spectatorOn ? 'grid' : 'none';
     const nightBtn = document.getElementById('specNight');
     if (nightBtn) nightBtn.classList.toggle('active', !!cheats.night);
