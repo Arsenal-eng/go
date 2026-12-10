@@ -4638,6 +4638,7 @@
     document.getElementById('startScreen').style.display = 'none';
     document.getElementById('ui').style.display = 'block';
     init();
+    if (mallMap) startBackroomsAudio();
     flashlightOn = false;
     battery = FLASH_MAX;
     if (flashLight) {
