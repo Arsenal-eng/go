@@ -661,6 +661,8 @@
   let ambientRef = null;
   const cheats = { map: false, god: false, superInf: false, hideInf: false, night: false, poco: false, spectator: false };
   let spectatorTarget = null;
+  let spectatorYaw = 0, spectatorPitch = 0;
+  let spectatorLookTarget = null;
   let threeReady = false;
 
   // ================== CHECK THREE ==================
@@ -2730,9 +2732,14 @@
       const dy = e.clientY - look.lastY;
       look.lastX = e.clientX;
       look.lastY = e.clientY;
-      player.yaw -= dx * 0.005;
-      player.pitch -= dy * 0.004;
-      player.pitch = Math.max(-1.2, Math.min(1.2, player.pitch));
+      if (cheats.spectator) {
+        spectatorYaw -= dx * 0.005;
+        spectatorPitch = Math.max(-1.2, Math.min(1.2, spectatorPitch - dy * 0.004));
+      } else {
+        player.yaw -= dx * 0.005;
+        player.pitch -= dy * 0.004;
+        player.pitch = Math.max(-1.2, Math.min(1.2, player.pitch));
+      }
     }, { passive: false });
     lookZone.addEventListener('pointerup', function(e) {
       if (e.pointerId === lookId) { lookId = null; look.active = false; }
@@ -2805,13 +2812,13 @@
     flashBtn.addEventListener('pointerdown', function(e) {
       e.preventDefault();
       e.stopPropagation();
-      toggleFlashlight();
+      if (!cheats.spectator) toggleFlashlight();
     }, { passive: false });
 
     const superBtnEl = document.getElementById('superBtn');
     superBtnEl.addEventListener('pointerdown', function(e) {
       e.preventDefault();
-      if (!mallMap) useSuper();
+      if (!mallMap && !cheats.spectator) useSuper();
     }, { passive: false });
 
     const hideBtnEl = document.getElementById('hideBtn');
@@ -4363,7 +4370,7 @@
     const spectatorControls = document.getElementById('spectatorControls');
     const flashBtnEl = document.getElementById('flashBtn');
     if (flashControl) flashControl.style.display = spectatorOn ? 'none' : (mallMap ? 'flex' : 'none');
-    if (flashBtnEl) flashBtnEl.style.display = '';
+    if (flashBtnEl) flashBtnEl.style.display = spectatorOn ? 'none' : '';
     if (spectatorControls) spectatorControls.style.display = spectatorOn ? 'grid' : 'none';
     const nightBtn = document.getElementById('specNight');
     if (nightBtn) nightBtn.classList.toggle('active', !!cheats.night);
@@ -4821,11 +4828,39 @@
       spectatorTarget = alive.find(e => e.isZombie || e.isCatcher) || alive[0];
     }
     const e = spectatorTarget;
+    const targetYaw = (e.visYaw != null ? e.visYaw : e.yaw) || 0;
+    if (spectatorLookTarget !== e) {
+      spectatorLookTarget = e;
+      spectatorYaw = targetYaw;
+      spectatorPitch = 0;
+    }
     camera.position.set(e.x, groundY(e.x, e.z) + 1.42, e.z);
     camera.rotation.order = 'YXZ';
-    camera.rotation.y = (e.visYaw != null ? e.visYaw : e.yaw) || 0;
-    camera.rotation.x = 0;
+    camera.rotation.y = spectatorYaw;
+    camera.rotation.x = spectatorPitch;
     camera.rotation.z = 0;
+
+    // Spectator не проходит через updatePlayer(), поэтому освещение режима
+    // NIGHT VIS применяем непосредственно здесь, каждый кадр.
+    if (scene && scene.fog) {
+      if (cheats.night) {
+        scene.fog.density = 0.0005;
+        scene.fog.color.setHex(0x101820);
+        scene.background = new THREE.Color(0x101820);
+        if (ambientRef) {
+          ambientRef.color.setHex(0xffffff);
+          ambientRef.intensity = 2.2;
+        }
+      } else {
+        scene.fog.density = mallMap ? 0.16 : 0.1;
+        scene.fog.color.setHex(0x030308);
+        scene.background = new THREE.Color(0x050510);
+        if (ambientRef) {
+          ambientRef.color.setHex(mallMap ? 0x1a1810 : 0x080810);
+          ambientRef.intensity = mallMap ? 0.018 : 0.035;
+        }
+      }
+    }
   }
 
   // Читы: открыть панель (игра на паузе), переключить чит
