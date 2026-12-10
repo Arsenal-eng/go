@@ -2203,7 +2203,7 @@
       const L = botLightPool[i], e = best[i];
       if (e) {
         const yaw = e.visYaw != null ? e.visYaw : (e.yaw || 0);
-        const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
+        const fx = Math.sin(yaw), fz = Math.cos(yaw);
         const lx = e.mesh.position.x + fx * 0.22;
         const ly = e.mesh.position.y + 1.42;
         const lz = e.mesh.position.z + fz * 0.22;
