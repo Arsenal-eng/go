@@ -86,6 +86,9 @@
   }
   .btn.active { background: rgba(74, 222, 128, 0.45); border-color: #4ade80; }
   #flashBtn { grid-column: 3; grid-row: 1; }
+  #cameraFlashBtn { grid-column: 2; grid-row: 1; display:none; font-size:11px; }
+  #cameraFlashBtn.flash-on { background:rgba(250,204,21,0.55); border-color:#facc15; }
+  #cameraFlashOverlay { position:absolute; inset:0; z-index:14; pointer-events:none; background:#fff; opacity:0; transition:opacity 0.08s linear; }
   #sprintBtn { grid-column: 3; grid-row: 2; }
   #hideBtn { grid-column: 2; grid-row: 2; }
   #superBtn { grid-column: 1; grid-row: 2; font-size: 30px; line-height: 1; border-color: #22d3ee; background: rgba(34,211,238,0.22); color: #a5f3fc; }
@@ -434,10 +437,12 @@
     </div>
   </div>
   
+  <div id="cameraFlashOverlay"></div>
   <div id="rightControls">
     <div class="btn" id="hideBtn" style="display:none;background:rgba(163,230,53,0.3);border-color:#a3e635;color:#d9f99d">ЗПМ</div>
     <div class="btn" id="superBtn"><span id="superMain">↑</span><span id="superBadge">3</span></div>
     <div class="btn" id="flashBtn">ФОНАРЬ</div>
+    <div class="btn" id="cameraFlashBtn">ВСПЫШКА<br><span id="cameraFlashCount">20</span></div>
     <div class="btn" id="sprintBtn">СПРИНТ</div>
   </div>
   
@@ -608,6 +613,8 @@
   let scene, camera, renderer, clock;
   let player = { x: 0, z: 0, yaw: 0, pitch: 0, stamina: 1, sprintCd: 0, sprinting: false, alive: true };
   let flashlightOn = false;
+  let brCameraFlashCount = 20;
+  let brCameraFlashTimer = 0;
   let battery = FLASH_MAX;
   let timeLeft = ROUND_TIME;
   let headstartLeft = HEADSTART;
@@ -2081,6 +2088,9 @@
     e.flashLight = null;
     e.flashOn = false;
     e.flashBat = FLASH_MAX * (0.85 + Math.random() * 0.15);
+    e.brFlashCharges = 30;
+    e.brFlashCooldown = 1 + Math.random() * 4;
+    e.brFlashPulseLeft = 0;
     e.flashTimer = 0.5 + Math.random() * 2.5;
     e.visYaw = 0;
   }
@@ -2190,6 +2200,20 @@
 
   function updateBotFlashAI(e, dt, hunting) {
     if (!e.alive || (!e.flashLight && !e.flashBeam)) return;
+    if (mallMap) {
+      e.brFlashCooldown = Math.max(0, (e.brFlashCooldown || 0) - dt);
+      if (e.brFlashPulseLeft > 0) {
+        e.brFlashPulseLeft = Math.max(0, e.brFlashPulseLeft - dt);
+        if (e.brFlashPulseLeft <= 0) setBotFlash(e, false);
+      }
+      if (e.brFlashCharges > 0 && e.brFlashCooldown <= 0 && e.aiState !== 'hide') {
+        e.brFlashCharges--;
+        e.brFlashPulseLeft = 0.2;
+        e.brFlashCooldown = 2.8 + Math.random() * 4.2;
+        setBotFlash(e, true);
+      }
+      return;
+    }
     e.flashTimer -= dt;
     if (e.flashOn) {
       e.flashBat -= dt;
@@ -2525,6 +2549,7 @@
     const lookZone = document.getElementById('lookZone');
     const sprintBtn = document.getElementById('sprintBtn');
     const flashBtn = document.getElementById('flashBtn');
+    const cameraFlashBtn = document.getElementById('cameraFlashBtn');
 
     let joyId = null;
     zone.addEventListener('pointerdown', function(e) {
@@ -2615,6 +2640,18 @@
         else flashLight.intensity = pocoFlashMode ? 190 : (playAsPurple ? 14 : 40);
       }
     }
+    function triggerBackroomsFlash() {
+      if (!mallMap || brCameraFlashCount <= 0 || brCameraFlashTimer > 0) return;
+      brCameraFlashCount--;
+      brCameraFlashTimer = 0.24;
+      const counter = document.getElementById('cameraFlashCount');
+      if (counter) counter.textContent = String(brCameraFlashCount);
+      cameraFlashBtn.classList.add('flash-on');
+    }
+    cameraFlashBtn.addEventListener('pointerdown', function(e) {
+      e.preventDefault(); e.stopPropagation(); triggerBackroomsFlash();
+    }, { passive: false });
+
     flashBtn.addEventListener('pointerdown', function(e) {
       e.preventDefault();
       e.stopPropagation();
@@ -3083,12 +3120,33 @@
       flashLight.penumbra = pocoFlashMode ? 0.42 : 0.28;
       flashLight.intensity = flashlightOn ? (pocoFlashMode ? 190 : (playAsPurple ? 14 : 40)) : 0;
     }
+    if (mallMap) {
+      const fb = document.getElementById('flashBtn');
+      const cb = document.getElementById('cameraFlashBtn');
+      if (fb) fb.style.display = 'none';
+      if (cb) cb.style.display = 'flex';
+    } else {
+      const fb = document.getElementById('flashBtn');
+      const cb = document.getElementById('cameraFlashBtn');
+      if (fb) fb.style.display = 'flex';
+      if (cb) cb.style.display = 'none';
+    }
+    if (brCameraFlashTimer > 0) {
+      brCameraFlashTimer = Math.max(0, brCameraFlashTimer - dt);
+      const overlay = document.getElementById('cameraFlashOverlay');
+      if (overlay) overlay.style.opacity = String(Math.min(0.9, brCameraFlashTimer / 0.24 * 0.9));
+      if (brCameraFlashTimer <= 0) {
+        if (overlay) overlay.style.opacity = '0';
+        const cb = document.getElementById('cameraFlashBtn');
+        if (cb) cb.classList.remove('flash-on');
+      }
+    }
     if (scene && scene.fog) {
       // без фонарика — плотный туман; у фиолета туман гуще даже с фонарём
       let fogTarget = cheats.night ? 0.01 : (flashlightOn ? 0.02 : 0.1);
       if (playAsPurple && !cheats.night) fogTarget = flashlightOn ? 0.055 : 0.14;
       if (playAsZombie && !cheats.night) fogTarget = flashlightOn ? 0.02 : 0.1;
-      if (mallMap && !cheats.night) fogTarget = flashlightOn ? 0.055 : 0.16;
+      if (mallMap && !cheats.night) fogTarget = brCameraFlashTimer > 0 ? 0.018 : (flashlightOn ? 0.055 : 0.16);
       if (pocoFlashMode && flashlightOn && !cheats.night) fogTarget = Math.min(fogTarget, 0.009);
 
       // В light+ туман рассеивается рядом с союзниками, у которых включён фонарь.
@@ -4291,6 +4349,10 @@
     huntArrowLeft = 0;
     flashlightOn = false;
     battery = FLASH_MAX;
+    brCameraFlashCount = 20;
+    brCameraFlashTimer = 0;
+    const cameraFlashCounter = document.getElementById('cameraFlashCount');
+    if (cameraFlashCounter) cameraFlashCounter.textContent = '20';
     timeLeft = ROUND_TIME;
     headstartLeft = zombieMode ? 0 : HEADSTART;
     if (playAsPurple) applyPurpleMidgame();
@@ -4471,6 +4533,10 @@
     playAsCatcher = !zombieMode && !playAsPurple && !!(ct && ct.checked);
     flashlightOn = false;
     battery = FLASH_MAX;
+    brCameraFlashCount = 20;
+    brCameraFlashTimer = 0;
+    const cameraFlashCounter = document.getElementById('cameraFlashCount');
+    if (cameraFlashCounter) cameraFlashCounter.textContent = '20';
     document.getElementById('startScreen').style.display = 'none';
     document.getElementById('ui').style.display = 'block';
     init();
