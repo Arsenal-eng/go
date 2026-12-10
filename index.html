@@ -2144,11 +2144,11 @@
     }
 
     if (e.flashOn) {
-      const showBeam = inFront && dist < 52;
+      const showBeam = inFront && dist < 52 && (!mallMap || backroomsHasSight(e.x, e.z, player.x, player.z));
       if (e.flashBeam) e.flashBeam.visible = showBeam;
       if (e.flashCore) e.flashCore.visible = showBeam && !far;
       if (e.flashHaze) e.flashHaze.visible = showBeam && !mid;
-      if (e.flashBulb) e.flashBulb.visible = inFront && dist < 70;
+      if (e.flashBulb) e.flashBulb.visible = inFront && dist < 70 && (!mallMap || backroomsHasSight(e.x, e.z, player.x, player.z));
       if (showBeam && e.flashBeam) {
         const fade = mid ? 0.5 : 1;
         e.flashBeam.material.opacity = (e.flashStrong ? 0.14 : 0.09) * fade;
@@ -2643,7 +2643,7 @@
     function triggerBackroomsFlash() {
       if (!mallMap || brCameraFlashCount <= 0 || brCameraFlashTimer > 0) return;
       brCameraFlashCount--;
-      brCameraFlashTimer = 0.24;
+      brCameraFlashTimer = 0.75;
       const counter = document.getElementById('cameraFlashCount');
       if (counter) counter.textContent = String(brCameraFlashCount);
       cameraFlashBtn.classList.add('flash-on');
@@ -3134,7 +3134,7 @@
     if (brCameraFlashTimer > 0) {
       brCameraFlashTimer = Math.max(0, brCameraFlashTimer - dt);
       const overlay = document.getElementById('cameraFlashOverlay');
-      if (overlay) overlay.style.opacity = String(Math.min(0.9, brCameraFlashTimer / 0.24 * 0.9));
+      if (overlay) overlay.style.opacity = String(Math.min(0.38, brCameraFlashTimer / 0.75 * 0.38));
       if (brCameraFlashTimer <= 0) {
         if (overlay) overlay.style.opacity = '0';
         const cb = document.getElementById('cameraFlashBtn');
