@@ -668,7 +668,9 @@
 
     const canvas = document.getElementById('gameCanvas');
     renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: false, powerPreference: 'high-performance' });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    // Более щадящий рендер на телефонах: меньше пикселей = меньше просадок кадра.
+    const isMobileRender = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobileRender ? 1 : 1.25));
     renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.setClearColor(0x050510);
 
@@ -706,7 +708,7 @@
     obstacles = [];
 
     // Ground с рельефом
-    const gSeg = experimentalMap ? 128 : 96;
+    const gSeg = experimentalMap ? 128 : (mallMap ? 48 : 96);
     const groundGeo = new THREE.PlaneGeometry(MAP_SIZE * 2.2, MAP_SIZE * 2.2, gSeg, gSeg);
     groundGeo.rotateX(-Math.PI / 2);
     {
@@ -880,7 +882,7 @@
       buildFlora();
       buildRiver();
       buildDetails();
-    } else {
+    } else if (experimentalMap) {
       // лёгкая «водяная» плёнка в низинах рисовых холмов
       const waterGeo = new THREE.PlaneGeometry(MAP_SIZE * 2.1, MAP_SIZE * 2.1, 48, 48);
       waterGeo.rotateX(-Math.PI / 2);
@@ -1118,15 +1120,19 @@
     const floor = new THREE.Mesh(new THREE.BoxGeometry(174, 0.5, 142), floorMat);
     floor.position.y = -0.28; mall.add(floor);
     // наружные стены и фасадные витрины
+    function mallBoxObstacle(x, z, halfX, halfZ) {
+      obstacles.push({ x, z, halfX, halfZ, type: 'box', r: Math.hypot(halfX, halfZ) });
+    }
     function wall(x,z,w,d,h,mat) {
       const m = new THREE.Mesh(new THREE.BoxGeometry(w,h,d), mat || wallMat);
       m.position.set(x,h/2,z); mall.add(m);
-      if (w < 100 && d < 100) obstacles.push({x:x,z:z,r:Math.max(w,d)*0.52});
+      mallBoxObstacle(x, z, w / 2, d / 2);
     }
     wall(0,-71,174,1.2,9); wall(-87,0,1.2,142,9); wall(87,0,1.2,142,9);
     wall(-52,71,70,1.2,9); wall(52,71,70,1.2,9);
     // Входная стеклянная галерея
     const glass = new THREE.Mesh(new THREE.BoxGeometry(34,6,0.35), glassMat); glass.position.set(0,3,70.2); mall.add(glass);
+    mallBoxObstacle(0, 70.2, 17, 0.3);
     // центральный атриум и длинные коридоры
     const atrium = new THREE.Mesh(new THREE.BoxGeometry(34,0.08,30), darkMat); atrium.position.set(0,0.02,0); mall.add(atrium);
     // Магазинные блоки по обеим сторонам галереи
@@ -1143,7 +1149,7 @@
         win.position.set(x,1.8,faceZ); mall.add(win);
         const sign = new THREE.Mesh(new THREE.BoxGeometry(w*0.72,0.8,0.35), signMats[(ri+Math.round((x+68)/34))%signMats.length]);
         sign.position.set(x,4.7,faceZ); mall.add(sign);
-        obstacles.push({x:x,z:z,r:Math.max(w,d)*0.56});
+        mallBoxObstacle(x, z, w / 2, d / 2);
       }
     });
     // колонны, скамьи, островки и эскалаторы-декорации
@@ -1155,6 +1161,7 @@
     [-1,1].forEach(side=>{
       const escalator = new THREE.Mesh(new THREE.BoxGeometry(8,1.1,22), darkMat);
       escalator.position.set(side*22,0.65,0); escalator.rotation.x=side*0.12; mall.add(escalator);
+      mallBoxObstacle(side * 22, 0, 4.2, 11.2);
       const rail = new THREE.Mesh(new THREE.BoxGeometry(8.5,0.25,22), glassMat);
       rail.position.set(side*22,1.45,0); rail.rotation.x=side*0.12; mall.add(rail);
     });
@@ -2353,13 +2360,25 @@
     obsGrid = Object.create(null);
     for (let i = 0; i < obstacles.length; i++) {
       const o = obstacles[i];
-      const cx = Math.floor(o.x / OBS_CELL);
-      const cz = Math.floor(o.z / OBS_CELL);
-      const key = cx + ',' + cz;
-      if (!obsGrid[key]) obsGrid[key] = [];
-      obsGrid[key].push(o);
+      o._gridId = i + 1;
+      // Большие препятствия заносятся во все пересекаемые ячейки,
+      // иначе broadphase не находил бы их, когда игрок подходит к краю.
+      const ex = o.type === 'box' ? o.halfX : (o.r || 0);
+      const ez = o.type === 'box' ? o.halfZ : (o.r || 0);
+      const x0 = Math.floor((o.x - ex) / OBS_CELL);
+      const x1 = Math.floor((o.x + ex) / OBS_CELL);
+      const z0 = Math.floor((o.z - ez) / OBS_CELL);
+      const z1 = Math.floor((o.z + ez) / OBS_CELL);
+      for (let cx = x0; cx <= x1; cx++) {
+        for (let cz = z0; cz <= z1; cz++) {
+          const key = cx + ',' + cz;
+          if (!obsGrid[key]) obsGrid[key] = [];
+          obsGrid[key].push(o);
+        }
+      }
     }
   }
+  let _obsQueryId = 0;
   function forNearbyObs(x, z, radius, fn) {
     if (!obsGrid) {
       for (let i = 0; i < obstacles.length; i++) fn(obstacles[i]);
@@ -2370,17 +2389,46 @@
     const x1 = Math.floor((x + r) / OBS_CELL);
     const z0 = Math.floor((z - r) / OBS_CELL);
     const z1 = Math.floor((z + r) / OBS_CELL);
+    const queryId = ++_obsQueryId;
     for (let cx = x0; cx <= x1; cx++) {
       for (let cz = z0; cz <= z1; cz++) {
         const cell = obsGrid[cx + ',' + cz];
         if (!cell) continue;
-        for (let i = 0; i < cell.length; i++) fn(cell[i]);
+        for (let i = 0; i < cell.length; i++) {
+          const o = cell[i];
+          if (o._lastQueryId === queryId) continue;
+          o._lastQueryId = queryId;
+          fn(o);
+        }
       }
     }
   }
 
   function resolveCollision(obj, radius) {
     forNearbyObs(obj.x, obj.z, radius + 2, function(o) {
+      if (o.type === 'box') {
+        const minX = o.x - o.halfX, maxX = o.x + o.halfX;
+        const minZ = o.z - o.halfZ, maxZ = o.z + o.halfZ;
+        const qx = Math.max(minX, Math.min(maxX, obj.x));
+        const qz = Math.max(minZ, Math.min(maxZ, obj.z));
+        let dx = obj.x - qx, dz = obj.z - qz;
+        const d2 = dx * dx + dz * dz;
+        if (d2 < radius * radius) {
+          if (d2 > 0.0001) {
+            const d = Math.sqrt(d2), push = (radius - d) / d;
+            obj.x += dx * push; obj.z += dz * push;
+          } else {
+            const left = Math.abs(obj.x - minX), right = Math.abs(maxX - obj.x);
+            const top = Math.abs(obj.z - minZ), bottom = Math.abs(maxZ - obj.z);
+            const m = Math.min(left, right, top, bottom);
+            if (m === left) obj.x = minX - radius;
+            else if (m === right) obj.x = maxX + radius;
+            else if (m === top) obj.z = minZ - radius;
+            else obj.z = maxZ + radius;
+          }
+        }
+        return;
+      }
       const dx = obj.x - o.x;
       const dz = obj.z - o.z;
       const minDist = radius + o.r;
