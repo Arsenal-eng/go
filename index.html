@@ -147,8 +147,9 @@
     top: max(116px, calc(env(safe-area-inset-top, 8px) + 108px));
   }
   #cheatPanel { position: fixed; inset: 0; background: rgba(0,0,0,0.78); z-index: 40; display: none; align-items: center; justify-content: center; pointer-events: auto; }
-  #cheatBox { width: min(92vw, 360px); background: #14161c; border: 2px solid #ffd36a; border-radius: 14px; padding: 14px; color: #fff; }
+  #cheatBox { width: min(92vw, 360px); max-height: min(86vh, 680px); display: flex; flex-direction: column; background: #14161c; border: 2px solid #ffd36a; border-radius: 14px; padding: 14px; color: #fff; }
   #cheatBox .ct { font-weight: 800; font-size: 18px; letter-spacing: 2px; text-align: center; margin-bottom: 10px; color: #ffd36a; }
+  #cheatBody { min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; touch-action: pan-y; padding: 2px 3px 4px 0; }
   .crow { display: flex; justify-content: space-between; align-items: center; padding: 12px 10px; margin-bottom: 8px; border-radius: 10px; background: #232733; font-size: 14px; }
   .crow b { font-size: 12px; padding: 4px 10px; border-radius: 8px; background: #3a3f4d; }
   .crow.on { background: #1f3a2a; }
@@ -348,10 +349,6 @@
       <input id="lightPlusToggle" type="checkbox" />
       <span><b>light+</b> — свечение фонарей союзников и меньше тумана рядом</span>
     </label>
-    <label class="menu-option">
-      <input id="pocoFlashToggle" type="checkbox" />
-      <span><b>Фонарь POCO</b> — бесконечный заряд и сверхмощный широкий луч</span>
-    </label>
   </div>
   <div class="menu-section">
     <div class="menu-section-title">ЭКРАН</div>
@@ -387,6 +384,8 @@
         <div class="crow" data-cheat="superInf"><span>Бесконечная суперспособность</span><b>ВЫКЛ</b></div>
         <div class="crow" data-cheat="hideInf"><span>Бесконечные прятки</span><b>ВЫКЛ</b></div>
         <div class="crow" data-cheat="night"><span>Ночное зрение</span><b>ВЫКЛ</b></div>
+        <div class="crow" data-cheat="poco"><span>Фонарь POCO</span><b>ВЫКЛ</b></div>
+        <div class="crow" data-cheat="spectator"><span>Spectator · наблюдать за ботом</span><b>ВЫКЛ</b></div>
       </div>
       <button id="cheatClose">ЗАКРЫТЬ</button>
     </div>
@@ -652,7 +651,8 @@
   let superUses = 0;
   let cheatOpen = false;
   let ambientRef = null;
-  const cheats = { map: false, god: false, superInf: false, hideInf: false, night: false };
+  const cheats = { map: false, god: false, superInf: false, hideInf: false, night: false, poco: false, spectator: false };
+  let spectatorTarget = null;
   let threeReady = false;
 
   // ================== CHECK THREE ==================
@@ -3091,7 +3091,7 @@
   }
 
   function updatePlayer(dt) {
-    if (!player.alive) return;
+    if (!player.alive || cheats.spectator) return;
 
     // режим ловца: фора зелёных — стоим на месте, как остальные ловцы
     if (playAsCatcher && headstartLeft > 0) {
@@ -3334,7 +3334,7 @@
       }
     }
 
-    if (flashlightOn && !pocoFlashMode) {
+    if (flashlightOn && !(pocoFlashMode || cheats.poco)) {
       battery -= dt;
       if (battery <= 0) {
         battery = 0;
@@ -3444,7 +3444,7 @@
           return distToEdge(x, z) < edgeMargin;
         }
         let prey = null, preyD = 999;
-        if (player.alive && !isHidden && !playAsCatcher && !playAsPurple && isNearEdge(px, pz)) {
+        if (player.alive && !cheats.spectator && !isHidden && !playAsCatcher && !playAsPurple && isNearEdge(px, pz)) {
           const d = Math.hypot(e.x - px, e.z - pz);
           if (d < visionRange * 0.7 && d < preyD) { preyD = d; prey = { x: px, z: pz, isP: true }; }
         }
@@ -3531,7 +3531,7 @@
           const d = Math.hypot(e.x - o.x, e.z - o.z);
           if (d < pdist) { pdist = d; pn = o; }
         }
-        if (playAsPurple && player.alive) {
+        if (playAsPurple && player.alive && !cheats.spectator) {
           const d = Math.hypot(e.x - px, e.z - pz);
           if (d < pdist) { pdist = d; pn = { x: px, z: pz }; }
         }
@@ -3562,7 +3562,7 @@
           return c >= 2 ? 12 * (c - 1) : 0;
         };
         let nearestDist = 999;
-        if (player.alive && !isHidden && !playAsCatcher && !playAsPurple && (!playAsZombie || !e.isZombie) && (!mallMap || backroomsHasSight(e.x, e.z, px, pz))) {
+        if (player.alive && !cheats.spectator && !isHidden && !playAsCatcher && !playAsPurple && (!playAsZombie || !e.isZombie) && (!mallMap || backroomsHasSight(e.x, e.z, px, pz))) {
           const d = Math.hypot(e.x - px, e.z - pz);
           const sc = d + crowd('P');
           if (d < visionRange && sc < bestScore) { bestScore = sc; nearestDist = d; nearest = { x: px, z: pz, p: true, key: 'P' }; }
@@ -4598,6 +4598,7 @@
         updateArenaShrink();
         updatePlayer(dt);
         updateEntities(dt);
+        updateSpectatorView();
         updateFlashLightBudget();
         updateFireflies(dt);
       }
@@ -4769,6 +4770,21 @@
     }
   });
 
+  function updateSpectatorView() {
+    if (!cheats.spectator) { spectatorTarget = null; return; }
+    if (!spectatorTarget || !spectatorTarget.alive || !entities.includes(spectatorTarget)) {
+      const alive = entities.filter(e => e.alive);
+      if (!alive.length) { spectatorTarget = null; return; }
+      spectatorTarget = alive.find(e => e.isZombie || e.isCatcher) || alive[0];
+    }
+    const e = spectatorTarget;
+    camera.position.set(e.x, groundY(e.x, e.z) + 1.42, e.z);
+    camera.rotation.order = 'YXZ';
+    camera.rotation.y = (e.visYaw != null ? e.visYaw : e.yaw) || 0;
+    camera.rotation.x = 0;
+    camera.rotation.z = 0;
+  }
+
   // Читы: открыть панель (игра на паузе), переключить чит
   function refreshCheatUI() {
     document.querySelectorAll('#cheatBox .crow').forEach(function(r) {
@@ -4823,6 +4839,22 @@
       if (!cheatsUnlocked) return;
       const k = r.getAttribute('data-cheat');
       cheats[k] = !cheats[k];
+      if (k === 'poco' && flashLight) {
+        const pocoOn = pocoFlashMode || cheats.poco;
+        flashLight.distance = pocoOn ? 260 : 110;
+        flashLight.angle = pocoOn ? 0.92 : Math.PI / 6.2;
+        flashLight.penumbra = pocoOn ? 0.42 : 0.28;
+        if (pocoOn) battery = FLASH_MAX;
+      }
+      if (k === 'spectator') {
+        spectatorTarget = null;
+        if (!cheats.spectator) {
+          camera.position.set(player.x, groundY(player.x, player.z) + 1.6, player.z);
+          camera.rotation.order = 'YXZ';
+          camera.rotation.y = player.yaw;
+          camera.rotation.x = player.pitch;
+        }
+      }
       if (k === 'map' && !cheats.map) document.getElementById('fullmapOverlay').style.display = 'none';
       document.getElementById('cheatBtn').classList.toggle('map-on', !!cheats.map);
       document.getElementById('minimapWrap').style.display = cheats.map ? 'block' : 'none';
