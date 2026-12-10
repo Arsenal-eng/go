@@ -613,6 +613,7 @@
   let scene, camera, renderer, clock;
   let player = { x: 0, z: 0, yaw: 0, pitch: 0, stamina: 1, sprintCd: 0, sprinting: false, alive: true };
   let flashlightOn = false;
+  let cameraFlashLight = null;
   let brCameraFlashCount = 20;
   let brCameraFlashTimer = 0;
   let battery = FLASH_MAX;
@@ -721,6 +722,12 @@
     flashLight.target.position.set(0, -0.35, -1);
     camera.add(flashLight);
     camera.add(flashLight.target);
+    // Отдельный импульсный прожектор камеры: не выключает и не подменяет фонарь.
+    cameraFlashLight = new THREE.SpotLight(0xfff2d2, 0, 52, 0.78, 0.48, 1.15);
+    cameraFlashLight.position.set(0, 0, 0);
+    cameraFlashLight.target.position.set(0, -0.12, -1);
+    camera.add(cameraFlashLight);
+    camera.add(cameraFlashLight.target);
     scene.add(camera);
     // пул из 3 «настоящих» светильников: переезжают к ближайшим ботам с фонарём
     botLightPool = [];
@@ -2647,6 +2654,14 @@
       const counter = document.getElementById('cameraFlashCount');
       if (counter) counter.textContent = String(brCameraFlashCount);
       cameraFlashBtn.classList.add('flash-on');
+      if (cameraFlashLight) {
+        cameraFlashLight.position.set(0, 0, 0);
+        cameraFlashLight.target.position.set(0, -0.12, -1);
+        cameraFlashLight.distance = 52;
+        cameraFlashLight.angle = 0.78;
+        cameraFlashLight.penumbra = 0.48;
+        cameraFlashLight.intensity = 260;
+      }
     }
     cameraFlashBtn.addEventListener('pointerdown', function(e) {
       e.preventDefault(); e.stopPropagation(); triggerBackroomsFlash();
@@ -3123,7 +3138,7 @@
     if (mallMap) {
       const fb = document.getElementById('flashBtn');
       const cb = document.getElementById('cameraFlashBtn');
-      if (fb) fb.style.display = 'none';
+      if (fb) fb.style.display = 'flex';
       if (cb) cb.style.display = 'flex';
     } else {
       const fb = document.getElementById('flashBtn');
@@ -3134,8 +3149,10 @@
     if (brCameraFlashTimer > 0) {
       brCameraFlashTimer = Math.max(0, brCameraFlashTimer - dt);
       const overlay = document.getElementById('cameraFlashOverlay');
-      if (overlay) overlay.style.opacity = String(Math.min(0.38, brCameraFlashTimer / 0.75 * 0.38));
+      if (overlay) overlay.style.opacity = String(Math.min(0.22, brCameraFlashTimer / 0.75 * 0.22));
+      if (cameraFlashLight) cameraFlashLight.intensity = 260 * Math.min(1, brCameraFlashTimer / 0.12);
       if (brCameraFlashTimer <= 0) {
+        if (cameraFlashLight) cameraFlashLight.intensity = 0;
         if (overlay) overlay.style.opacity = '0';
         const cb = document.getElementById('cameraFlashBtn');
         if (cb) cb.classList.remove('flash-on');
@@ -3146,7 +3163,7 @@
       let fogTarget = cheats.night ? 0.01 : (flashlightOn ? 0.02 : 0.1);
       if (playAsPurple && !cheats.night) fogTarget = flashlightOn ? 0.055 : 0.14;
       if (playAsZombie && !cheats.night) fogTarget = flashlightOn ? 0.02 : 0.1;
-      if (mallMap && !cheats.night) fogTarget = brCameraFlashTimer > 0 ? 0.018 : (flashlightOn ? 0.055 : 0.16);
+      if (mallMap && !cheats.night) fogTarget = brCameraFlashTimer > 0 ? 0.045 : (flashlightOn ? 0.055 : 0.16);
       if (pocoFlashMode && flashlightOn && !cheats.night) fogTarget = Math.min(fogTarget, 0.009);
 
       // В light+ туман рассеивается рядом с союзниками, у которых включён фонарь.
@@ -4349,6 +4366,7 @@
     huntArrowLeft = 0;
     flashlightOn = false;
     battery = FLASH_MAX;
+    if (cameraFlashLight) cameraFlashLight.intensity = 0;
     brCameraFlashCount = 20;
     brCameraFlashTimer = 0;
     const cameraFlashCounter = document.getElementById('cameraFlashCount');
@@ -4379,7 +4397,9 @@
     const hb = document.getElementById('hideBtn');
     if (hb) { hb.style.display = 'none'; hb.classList.remove('active'); }
     flashLight.intensity = 0;
+    if (cameraFlashLight) cameraFlashLight.intensity = 0;
     document.getElementById('flashBtn').classList.remove('flash-on');
+    document.getElementById('cameraFlashBtn').classList.remove('flash-on');
     document.getElementById('message').style.display = 'none';
     gameActive = true;
     camera.position.set(0, 1.6, 0);
