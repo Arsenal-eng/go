@@ -806,7 +806,7 @@
       function addPath(w, len, cx, cz, rot) {
         const segs = Math.max(6, Math.ceil(len / 3.5));
         const geo = new THREE.PlaneGeometry(w, len, 1, segs);
-        geo.rotateX(-Math.PI / 2);
+        geo.rotateX(Math.PI / 2); // луч направлен по +Z, туда же смотрит бот
         const cosR = Math.cos(rot || 0), sinR = Math.sin(rot || 0);
         const pos = geo.attributes.position;
         for (let i = 0; i < pos.count; i++) {
@@ -1981,23 +1981,20 @@
       g.position.set(cx, 0.05, b);
       g.rotation.y = yaw;
       scene.add(g);
-      // хитбоксы моста: перила + опоры по краям (настил проходим)
+      // Точные ориентированные хитбоксы перил и торцов.
+      // Круглые хитбоксы через каждые 1.2 м создавали «зубчатые» края
+      // и мешали проходу по настилу, особенно у входов на мост.
       const cosY = Math.cos(yaw), sinY = Math.sin(yaw);
-      function addBridgeObs(lx, lz, r) {
+      function addBridgeBox(lx, lz, halfX, halfZ) {
         const wx = cx + lx * cosY - lz * sinY;
         const wz = b + lx * sinY + lz * cosY;
-        obstacles.push({ x: wx, z: wz, r: r });
+        obstacles.push({ type: 'obb', x: wx, z: wz, halfX: halfX, halfZ: halfZ, yaw: yaw });
       }
-      // перила вдоль длинной оси
-      for (let t = -5; t <= 5; t += 1.2) {
-        addBridgeObs(t, 2.35, 0.35);
-        addBridgeObs(t, -2.35, 0.35);
-      }
-      // торцы моста чуть шире
-      for (let s = -2; s <= 2; s += 1) {
-        addBridgeObs(5.8, s, 0.4);
-        addBridgeObs(-5.8, s, 0.4);
-      }
+      // Боковые перила и торцы. Сам настил остаётся полностью проходимым.
+      addBridgeBox(0, 2.35, 5.8, 0.09);
+      addBridgeBox(0, -2.35, 5.8, 0.09);
+      addBridgeBox(5.8, 0, 0.09, 2.35);
+      addBridgeBox(-5.8, 0, 0.09, 2.35);
     });
   }
 
@@ -2911,6 +2908,37 @@
 
   function resolveCollision(obj, radius) {
     forNearbyObs(obj.x, obj.z, radius + 2, function(o) {
+      if (o.type === 'obb') {
+        // Переводим позицию в локальные координаты повёрнутого хитбокса.
+        const cos = Math.cos(o.yaw), sin = Math.sin(o.yaw);
+        const dx = obj.x - o.x, dz = obj.z - o.z;
+        const lx = dx * cos + dz * sin;
+        const lz = -dx * sin + dz * cos;
+        const qx = Math.max(-o.halfX, Math.min(o.halfX, lx));
+        const qz = Math.max(-o.halfZ, Math.min(o.halfZ, lz));
+        let px = lx - qx, pz = lz - qz;
+        const d2 = px * px + pz * pz;
+        if (d2 < radius * radius) {
+          if (d2 > 0.0001) {
+            const d = Math.sqrt(d2), push = (radius - d) / d;
+            px *= push; pz *= push;
+            obj.x += px * cos - pz * sin;
+            obj.z += px * sin + pz * cos;
+          } else {
+            const left = Math.abs(lx + o.halfX), right = Math.abs(o.halfX - lx);
+            const top = Math.abs(lz + o.halfZ), bottom = Math.abs(o.halfZ - lz);
+            const m = Math.min(left, right, top, bottom);
+            let tx = 0, tz = 0;
+            if (m === left) tx = -o.halfX - radius;
+            else if (m === right) tx = o.halfX + radius;
+            else if (m === top) tz = -o.halfZ - radius;
+            else tz = o.halfZ + radius;
+            obj.x = o.x + tx * cos - tz * sin;
+            obj.z = o.z + tx * sin + tz * cos;
+          }
+        }
+        return;
+      }
       if (o.type === 'box') {
         const minX = o.x - o.halfX, maxX = o.x + o.halfX;
         const minZ = o.z - o.halfZ, maxZ = o.z + o.halfZ;
