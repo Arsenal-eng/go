@@ -2757,7 +2757,7 @@
       flashBtn.classList.toggle('flash-on', flashlightOn);
       if (flashLight) {
         if (!flashlightOn) flashLight.intensity = 0;
-        else flashLight.intensity = pocoFlashMode ? 190 : (playAsPurple ? 14 : 40);
+        else flashLight.intensity = (pocoFlashMode || cheats.poco) ? 190 : (playAsPurple ? 14 : 40);
       }
     }
     function triggerBackroomsFlash() {
@@ -3277,7 +3277,7 @@
       flashLight.distance = pocoFlashMode ? 260 : 110;
       flashLight.angle = pocoFlashMode ? 0.92 : Math.PI / 6.2;
       flashLight.penumbra = pocoFlashMode ? 0.42 : 0.28;
-      flashLight.intensity = flashlightOn ? (pocoFlashMode ? 190 : (playAsPurple ? 14 : 40)) : 0;
+      flashLight.intensity = flashlightOn ? ((pocoFlashMode || cheats.poco) ? 190 : (playAsPurple ? 14 : 40)) : 0;
     }
     if (mallMap) {
       const fb = document.getElementById('flashBtn');
@@ -3312,7 +3312,7 @@
       if (playAsPurple && !cheats.night) fogTarget = flashlightOn ? 0.055 : 0.14;
       if (playAsZombie && !cheats.night) fogTarget = flashlightOn ? 0.02 : 0.1;
       if (mallMap && !cheats.night) fogTarget = brCameraFlashTimer > 0 ? 0.045 : (flashlightOn ? 0.055 : 0.16);
-      if (pocoFlashMode && flashlightOn && !cheats.night) fogTarget = Math.min(fogTarget, 0.009);
+      if ((pocoFlashMode || cheats.poco) && flashlightOn && !cheats.night) fogTarget = Math.min(fogTarget, 0.009);
 
       // В light+ туман рассеивается рядом с союзниками, у которых включён фонарь.
       if (lightPlusMode && !playAsCatcher && !playAsPurple && !zombieMode && !cheats.night) {
@@ -3506,7 +3506,7 @@
         // ловят / заражают
         if (catchersActive) {
           const cDist = e.isZombie ? ZOMBIE_CATCH : CATCH_DIST;
-          if (!playAsCatcher && !playAsPurple && !playAsZombie && player.alive && !isHidden && !cheats.god && Math.hypot(e.x - px, e.z - pz) < cDist) {
+          if (!cheats.spectator && !playAsCatcher && !playAsPurple && !playAsZombie && player.alive && !isHidden && !cheats.god && Math.hypot(e.x - px, e.z - pz) < cDist) {
             if (zombieMode || e.isZombie) infectPlayer();
             else { player.alive = false; endGame(false); }
           }
@@ -3580,7 +3580,7 @@
         if (mallMap && nearest) { e.searchX = nearest.x; e.searchZ = nearest.z; e.searchTimer = 4.5; }
 
         // ловец теряет спрятавшегося игрока
-        if (isHidden && player.alive && e.chasingPlayer) {
+        if (!cheats.spectator && isHidden && player.alive && e.chasingPlayer) {
           e.searchTimer = 4;
           e.searchX = px;
           e.searchZ = pz;
@@ -3696,7 +3696,7 @@
           }
         };
         // фиолетовые боятся зелёных; игрока-ловца не боятся, а охотятся
-        if (player.alive && !playAsCatcher && !playAsPurple) fear(px, pz);
+        if (player.alive && !cheats.spectator && !playAsCatcher && !playAsPurple) fear(px, pz);
         for (let j = 0; j < entities.length; j++) {
           const o = entities[j];
           if (o.isCatcher || o.isPurple || !o.alive) continue;
@@ -3783,7 +3783,7 @@
           }
         }
         // Игрок-зомби — такая же опасность для выживших, как и зомби-боты.
-        if (playAsZombie && player.alive && (!mallMap || backroomsHasSight(e.x, e.z, player.x, player.z))) {
+        if (playAsZombie && player.alive && !cheats.spectator && (!mallMap || backroomsHasSight(e.x, e.z, player.x, player.z))) {
           const d = Math.hypot(e.x - player.x, e.z - player.z);
           if (d < nearestDist) { nearestDist = d; nearestCatcher = { x: player.x, z: player.z }; }
           if (d < 42) {
@@ -3941,7 +3941,7 @@
           }
           e.x += (fx / fd) * speed * dt;
           e.z += (fz / fd) * speed * dt;
-        } else if (e.follower && player.alive && !playAsCatcher && !playAsPurple) {
+        } else if (e.follower && player.alive && !cheats.spectator && !playAsCatcher && !playAsPurple) {
           // «хвостик» — только в режиме выживальщика; за ловцом не бегут
           const fdx = px - e.x, fdz = pz - e.z;
           const fdist = Math.hypot(fdx, fdz) || 1;
@@ -4115,7 +4115,7 @@
 
       if (e.isCatcher && catchersActive) {
         const cDist = e.isZombie ? ZOMBIE_CATCH : CATCH_DIST;
-        if (!playAsCatcher && !playAsPurple && !playAsZombie && player.alive && !isHidden && !cheats.god && Math.hypot(e.x - px, e.z - pz) < cDist) {
+        if (!cheats.spectator && !playAsCatcher && !playAsPurple && !playAsZombie && player.alive && !isHidden && !cheats.god && Math.hypot(e.x - px, e.z - pz) < cDist) {
           if (zombieMode || e.isZombie) infectPlayer();
           else { player.alive = false; endGame(false); }
         }
@@ -4354,7 +4354,7 @@
     document.getElementById('staminaFill').style.width = stamPct + '%';
     document.getElementById('staminaFill').style.background = stamPct < 30 ? '#f87171' : '#4ade80';
 
-    const batPct = mallMap ? (brCameraFlashCount / 75) * 100 : (pocoFlashMode ? 100 : (battery / FLASH_MAX) * 100);
+    const batPct = mallMap ? (brCameraFlashCount / 75) * 100 : ((pocoFlashMode || cheats.poco) ? 100 : (battery / FLASH_MAX) * 100);
     const batteryLabel = document.getElementById('batteryLabel');
     if (batteryLabel) batteryLabel.textContent = mallMap ? 'ФОТОАППАРАТ' : 'ФОНАРИК';
     document.getElementById('batteryFill').style.width = batPct + '%';
