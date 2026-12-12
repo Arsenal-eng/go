@@ -621,7 +621,7 @@
   let player = { x: 0, z: 0, yaw: 0, pitch: 0, stamina: 1, sprintCd: 0, sprinting: false, alive: true };
   let flashlightOn = false;
   let cameraFlashLight = null;
-  let brCameraFlashCount = 75;
+  let brCameraFlashCount = 50;
   let brCameraFlashTimer = 0;
   let brCameraFlashCooldown = 0;
   let brAudio = null;
@@ -2778,7 +2778,7 @@
     function triggerBackroomsFlash() {
       if (!mallMap || brCameraFlashCount <= 0 || brCameraFlashTimer > 0 || brCameraFlashCooldown > 0) return;
       brCameraFlashCount--;
-      brCameraFlashCooldown = 4.5;
+      brCameraFlashCooldown = 1.7;
       brCameraFlashTimer = 0.72;
       playBackroomsFlashSfx(1);
       cameraFlashBtn.classList.add('flash-on');
@@ -4402,7 +4402,7 @@
     document.getElementById('staminaFill').style.width = stamPct + '%';
     document.getElementById('staminaFill').style.background = stamPct < 30 ? '#f87171' : '#4ade80';
 
-    const batPct = mallMap ? (brCameraFlashCount / 75) * 100 : ((pocoFlashMode || cheats.poco) ? 100 : (battery / FLASH_MAX) * 100);
+    const batPct = mallMap ? (brCameraFlashCount / 50) * 100 : ((pocoFlashMode || cheats.poco) ? 100 : (battery / FLASH_MAX) * 100);
     const batteryLabel = document.getElementById('batteryLabel');
     if (batteryLabel) batteryLabel.textContent = mallMap ? 'ФОТОАППАРАТ' : 'ФОНАРИК';
     document.getElementById('batteryFill').style.width = batPct + '%';
@@ -4577,7 +4577,7 @@
     flashlightOn = false;
     battery = FLASH_MAX;
     if (cameraFlashLight) cameraFlashLight.intensity = 0;
-    brCameraFlashCount = 75;
+    brCameraFlashCount = 50;
     brCameraFlashTimer = 0;
     brCameraFlashCooldown = 0;
     timeLeft = ROUND_TIME;
@@ -4768,7 +4768,7 @@
     playAsCatcher = !zombieMode && !playAsPurple && !!(ct && ct.checked);
     flashlightOn = false;
     battery = FLASH_MAX;
-    brCameraFlashCount = 75;
+    brCameraFlashCount = 50;
     brCameraFlashTimer = 0;
     brCameraFlashCooldown = 0;
     document.getElementById('startScreen').style.display = 'none';
