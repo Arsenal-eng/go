@@ -3593,10 +3593,17 @@
           return c >= 2 ? 12 * (c - 1) : 0;
         };
         let nearestDist = 999;
-        if (player.alive && !cheats.spectator && !isHidden && !playAsCatcher && !playAsPurple && (!playAsZombie || !e.isZombie) && (!mallMap || backroomsHasSight(e.x, e.z, px, pz))) {
+        if (player.alive && !cheats.spectator && !isHidden && !playAsCatcher && !playAsPurple && (!playAsZombie || !e.isZombie)) {
           const d = Math.hypot(e.x - px, e.z - pz);
-          const sc = d + crowd('P');
-          if (d < visionRange && sc < bestScore) { bestScore = sc; nearestDist = d; nearest = { x: px, z: pz, p: true, key: 'P' }; }
+          // В Backrooms стены блокируют зрение, но не слух: красные периодически
+          // улавливают шум игрока и идут к нему по BFS-маршруту через проходы.
+          const heardPlayer = mallMap && d < 125;
+          const canSeePlayer = !mallMap || backroomsHasSight(e.x, e.z, px, pz);
+          const detected = d < visionRange && canSeePlayer;
+          const heard = heardPlayer && d < (detected ? 0 : 125);
+          const effectiveDistance = heard && !detected ? d + 18 : d;
+          const sc = effectiveDistance + crowd('P');
+          if ((detected || heard) && sc < bestScore) { bestScore = sc; nearestDist = d; nearest = { x: px, z: pz, p: true, key: 'P' }; }
         }
         for (let j = 0; j < entities.length; j++) {
           const o = entities[j];
